@@ -57,6 +57,7 @@
 
 #include "arm_internal.h"
 #include "da1470x_vad.h"
+#include "da1470x_clockconfig.h"
 #include "da1470x_pdc.h"
 #include "hardware/da1470x_crg_top.h"
 #include "hardware/da1470x_vad.h"
@@ -654,11 +655,16 @@ int da1470x_vad_register(const char *devpath,
     }
   else
     {
-      /* What the block itself resets to: the low power oscillator
-       * undivided, a moderate threshold, and a short settling time.
+      /* What the block itself resets to, a moderate threshold and a
+       * short settling time, except for the clock.  The datasheet
+       * recommends the crystal, so use it when the system is already
+       * running its low power clock from it: that is the only evidence
+       * there is that one is fitted and oscillating.  Otherwise the low
+       * power oscillator, which is always there.
        */
 
-      priv->cfg.clksrc      = VAD_CLK_RCLP32K;
+      priv->cfg.clksrc      = da1470x_get_lpclk() == DA1470X_XTAL32K_FREQ ?
+                              VAD_CLK_XTAL32K : VAD_CLK_RCLP32K;
       priv->cfg.mclk_div    = VAD_MCLK_DIV_1;
       priv->cfg.sensitivity = VAD_SENSITIVITY_6DB;
       priv->cfg.minevent    = VAD_MINEVENT_32;

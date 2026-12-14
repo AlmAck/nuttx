@@ -120,7 +120,8 @@
  ****************************************************************************/
 
 /* How the detector is tuned.  The defaults the driver starts from are the
- * ones the block itself resets to, which are a reasonable middle ground.
+ * ones the block itself resets to, which are a reasonable middle ground,
+ * with the crystal as the clock when the system is running from it.
  */
 
 struct vad_config_s
