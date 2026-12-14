@@ -988,6 +988,12 @@ static int audio_getcaps(struct audio_lowerhalf_s *dev, int type,
           {
             caps->ac_controls.b[0] = capture ? AUDIO_TYPE_INPUT :
                                                AUDIO_TYPE_OUTPUT;
+
+            /* And what moves along it: plain samples.  A recorder or a
+             * player looks for this bit before it will use the device.
+             */
+
+            caps->ac_format.hw = 1 << (AUDIO_FMT_PCM - 1);
           }
         break;
 
