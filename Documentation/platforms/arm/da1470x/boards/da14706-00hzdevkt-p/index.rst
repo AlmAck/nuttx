@@ -322,6 +322,14 @@ the OQSPI flash partition mounted on ``/mnt/flash`` (NXFFS), the
 framebuffer, the GPU, the PWM LED driver and Bluetooth LE (``bt`` tool)
 enabled.
 
+audio
+-----
+
+``nsh_cpuapp`` plus the audio unit and the voice activity detector, with
+``mictest``, ``vadtest`` and ``nxrecorder``.  The audio buffers are
+1024 bytes and there are three of them, a size that has been built and
+not yet run; see the chip's audio page.
+
 lvgl
 ----
 
