@@ -41,10 +41,10 @@
  * Reading /dev/vad0 returns one struct vad_event_s per detection and
  * blocks until there is one; poll() works as expected.
  *
- * A detection puts the block to sleep and it stays there: listening
- * again is a mode change the reader makes when it is ready.  A sound
- * that stays above the threshold would otherwise be reported for as
- * long as it lasts, which is no use to anything waiting for one sound
+ * On a detection the driver puts the block to sleep and it stays there:
+ * listening again is a mode change the reader makes when it is ready.  A
+ * sound that stays above the threshold would otherwise be reported for
+ * as long as it lasts, which is no use to anything waiting for one sound
  * to act on.
  */
 

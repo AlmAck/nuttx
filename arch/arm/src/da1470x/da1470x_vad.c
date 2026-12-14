@@ -26,9 +26,11 @@
  *
  * Two things about the hardware shape this driver.  Its settings may only
  * be changed while it is standing by or asleep, never while it listens;
- * and a detection puts it to sleep by itself, so it has to be told to
- * listen again afterwards.  The interrupt handler does that, which means a
- * reader can miss detections but the block never stops listening.
+ * and a detection does not stop it listening.  The programming sequence
+ * in the datasheet ends with software putting the block to sleep once the
+ * interrupt has been taken, so the interrupt handler does that and leaves
+ * it there.  Listening again is a mode change the reader makes when it is
+ * ready for the next sound.
  */
 
 /****************************************************************************
@@ -294,8 +296,8 @@ static void vad_notify(struct da1470x_vad_dev_s *priv)
  * Name: vad_interrupt
  *
  * Description:
- *   A detection.  The block has put itself to sleep, so record what
- *   happened, clear the flag and set it listening again.
+ *   A detection.  Put the block to sleep, clear the flag and record what
+ *   happened.
  *
  ****************************************************************************/
 
@@ -303,6 +305,19 @@ static int vad_interrupt(int irq, void *context, void *arg)
 {
   struct da1470x_vad_dev_s *priv = (struct da1470x_vad_dev_s *)arg;
   struct vad_event_s *evt;
+
+  /* Stop listening before the flag is cleared, so that nothing can be
+   * detected in between.  The block does not do this by itself: until
+   * the sleep bit is written it goes on listening, whatever this driver
+   * believes.  A sound that stays above the threshold would otherwise be
+   * reported over and over for as long as it lasts, which is no use to
+   * anything waiting for one sound to act on.  Who listens again, and
+   * when, is the caller's decision.
+   */
+
+  putreg32(getreg32(DA1470X_VAD_CTRL3) | VAD_CTRL3_SLEEP,
+           DA1470X_VAD_CTRL3);
+  priv->mode = VAD_MODE_SLEEP;
 
   putreg32(getreg32(DA1470X_VAD_CTRL4) | VAD_CTRL4_IRQ_FLAG,
            DA1470X_VAD_CTRL4);
@@ -323,15 +338,6 @@ static int vad_interrupt(int irq, void *context, void *arg)
     {
       priv->overrun++;
     }
-
-  /* The detection has put the block to sleep and it stays there.  Who
-   * listens again, and when, is the caller's decision: a sound that
-   * stays above the threshold would otherwise be reported over and over
-   * for as long as it lasts, which is no use to anything waiting for
-   * one sound to act on.  Record the state the hardware is now in.
-   */
-
-  priv->mode = VAD_MODE_SLEEP;
 
   vad_notify(priv);
   return OK;
