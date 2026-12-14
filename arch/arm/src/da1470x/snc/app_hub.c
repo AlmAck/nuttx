@@ -67,6 +67,7 @@ struct synth_s
   uint32_t div;         /* Timer ticks from one sample to the next */
   uint32_t sub;         /* Ticks since the last sample */
   uint32_t anchor;      /* Time base on the tick the timing started */
+  uint32_t pulled;      /* How far that has been moved back since */
   uint32_t taken;       /* Samples since then */
   uint32_t seq;         /* Samples since the job was switched on */
 };
@@ -275,6 +276,7 @@ static void synth_ticks(uint32_t elapsed)
        */
 
       g_synth.anchor    = now;
+      g_synth.pulled    = 0;
       g_synth.taken     = 0;
       g_synth.sub       = 0;
       g_synth.anchoring = false;
@@ -302,7 +304,10 @@ static void synth_ticks(uint32_t elapsed)
    * Two periods or more ahead, or a period or more behind, is not a
    * matter of waking up.  Ticks were lost, or the timer does not run at
    * the period it was given, and the stamps would drift from the truth
-   * without anyone knowing.  Start again.
+   * without anyone knowing.  Start again.  The same goes for an origin
+   * that keeps having to be moved back: a wake-up cannot have been a
+   * whole period late, so that is a timer running short, a little at a
+   * time.
    */
 
   lag = (now - (g_synth.anchor + g_synth.taken * g_synth.dt +
@@ -312,9 +317,10 @@ static void synth_ticks(uint32_t elapsed)
     {
       uint32_t early = SNC_TB_PERIOD - lag;
 
-      if (early < g_period)
+      if (early < g_period && g_synth.pulled + early < g_period)
         {
           g_synth.anchor -= early;
+          g_synth.pulled += early;
         }
       else
         {

@@ -216,7 +216,8 @@ Samples are stamped from an origin read once and a count of periods, not
 by reading the clock at every wake-up, so the time the controller takes to
 wake does not end up in the data.  The origin is moved back when a later
 wake-up shows it was read late.  If ticks and time base come to disagree
-by a period or more the job starts its timing again and sets ``RESYNC``.
+by a period or more, or the origin has had to be moved back by a period in
+all, the job starts its timing again and sets ``RESYNC``.
 
 The only job so far, ``job_synth.c``, makes up an accelerometer in
 mm/s^2: x is the sample's index modulo 1000, y a sine of 64 samples to
@@ -253,7 +254,12 @@ simulated timer for ten minutes at 25 Hz and at 100 Hz, across the wrap of
 the counter, with late wake-ups, lost ticks and a lost batch injected.
 Nothing of this section has run on the controller.  In particular the
 period of TIMER6 is taken to be the value written plus one count; if it is
-not, ``sensor_resync`` will climb within seconds.
+not, ``sensor_resync`` climbs every few seconds at 100 Hz, in the
+simulation, whichever way it is off.  The wake-up times used there were a
+few counts; what they really are, from deep sleep above all, is not known.
+The M33's handling was simulated from a copy of its logic, not by running
+``da1470x_snc_sensor.c``, and its paths for a batch too old and for time
+running backwards were not exercised.  The CMake build was not tried.
 
 Power and deep sleep
 ====================
