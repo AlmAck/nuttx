@@ -336,7 +336,10 @@ snc
 ``nsh_cpuapp`` plus the sensor node controller with its hub firmware,
 ``/dev/buttons`` served by it, and the accelerometer it makes up as
 ``/dev/uorb/sensor_accel1``, with ``buttons`` and ``uorb_listener`` to
-watch them.  Built, not yet run.
+watch them.  ``snccheck [seconds [hertz [samples per batch]]]`` reads the
+accelerometer silently and then reports whether the counter it carries
+stayed in step, whether the time stamps kept increasing and stayed behind
+the clock, and the driver's counters.  Built, not yet run.
 
 lvgl
 ----
