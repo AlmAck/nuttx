@@ -123,6 +123,10 @@ endif()
 if(CONFIG_DA1470X_SNC)
   list(APPEND SRCS da1470x_snc.c da1470x_snc_image.S)
 
+  if(CONFIG_DA1470X_SNC_SENSOR)
+    list(APPEND SRCS da1470x_snc_sensor.c)
+  endif()
+
   # The sensor node controller's firmware is a separate Cortex-M0+ program,
   # built from snc/ and embedded in the image by da1470x_snc_image.S.
 
@@ -133,7 +137,10 @@ if(CONFIG_DA1470X_SNC)
   if(CONFIG_DA1470X_SNC_FW_DEMO)
     set(SNC_APP ${SNC_DIR}/app_demo.c)
   elseif(CONFIG_DA1470X_SNC_FW_INPUT)
-    set(SNC_APP ${SNC_DIR}/app_input.c)
+    set(SNC_APP ${SNC_DIR}/app_input.c ${SNC_DIR}/job_input.c)
+  elseif(CONFIG_DA1470X_SNC_FW_HUB)
+    set(SNC_APP ${SNC_DIR}/app_hub.c ${SNC_DIR}/job_input.c
+                ${SNC_DIR}/job_synth.c)
   endif()
 
   set(SNC_SRCS ${SNC_DIR}/snc_start.S ${SNC_DIR}/snc_rt.c ${SNC_APP})
@@ -149,6 +156,7 @@ if(CONFIG_DA1470X_SNC)
       -lgcc -o ${SNC_ELF}
     COMMAND ${CMAKE_OBJCOPY} -O binary ${SNC_ELF} ${SNC_BIN}
     DEPENDS ${SNC_SRCS} ${SNC_DIR}/snc.ld ${SNC_DIR}/snc_rt.h
+            ${SNC_DIR}/job_input.h ${SNC_DIR}/job_synth.h
             ${CMAKE_CURRENT_LIST_DIR}/da1470x_snc_ipc.h
     COMMENT "SNC firmware")
 

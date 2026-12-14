@@ -41,7 +41,7 @@
 #include "da1470x_gpio.h"
 #include "da14706-00hzdevkt-p.h"
 
-#ifdef CONFIG_DA1470X_SNC_FW_INPUT
+#ifdef CONFIG_DA1470X_SNC_INPUT
 #  include <arch/chip/snc.h>
 #endif
 
@@ -57,7 +57,7 @@ static const da1470x_pinset_t g_buttons[NUM_BUTTONS] =
   GPIO_BUTTON2,
 };
 
-#if defined(CONFIG_ARCH_IRQBUTTONS) && defined(CONFIG_DA1470X_SNC_FW_INPUT)
+#if defined(CONFIG_ARCH_IRQBUTTONS) && defined(CONFIG_DA1470X_SNC_INPUT)
 static xcpt_t g_btn_handler[NUM_BUTTONS];
 static void  *g_btn_arg[NUM_BUTTONS];
 static bool   g_btn_watched;
@@ -67,7 +67,7 @@ static bool   g_btn_watched;
  * Private Functions
  ****************************************************************************/
 
-#if defined(CONFIG_ARCH_IRQBUTTONS) && defined(CONFIG_DA1470X_SNC_FW_INPUT)
+#if defined(CONFIG_ARCH_IRQBUTTONS) && defined(CONFIG_DA1470X_SNC_INPUT)
 
 /****************************************************************************
  * Name: btn_snc_event
@@ -229,7 +229,7 @@ int board_button_irq(int id, xcpt_t irqhandler, void *arg)
       return -EINVAL;
     }
 
-#ifdef CONFIG_DA1470X_SNC_FW_INPUT
+#ifdef CONFIG_DA1470X_SNC_INPUT
   g_btn_handler[id] = irqhandler;
   g_btn_arg[id]     = arg;
 

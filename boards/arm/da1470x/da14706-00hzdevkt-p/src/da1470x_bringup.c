@@ -368,6 +368,19 @@ int da1470x_bringup(void)
     {
       syslog(LOG_ERR, "Sensor node controller did not start: %d\n", ret);
     }
+
+#ifdef CONFIG_DA1470X_SNC_SENSOR
+  /* The accelerometer its firmware makes up.  Instance 1, so that nothing
+   * mistakes it for a real one, which would be instance 0.
+   */
+
+  ret = da1470x_snc_sensor_initialize(1);
+  if (ret < 0)
+    {
+      syslog(LOG_ERR, "Failed to register the controller's sensor: %d\n",
+             ret);
+    }
+#endif
 #endif
 
 #ifdef CONFIG_DA1470X_SPI

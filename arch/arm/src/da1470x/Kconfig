@@ -570,7 +570,44 @@ config DA1470X_SNC_FW_INPUT
 		then reports presses as events, and a reader can sleep in
 		poll() instead of scanning the buttons.
 
+config DA1470X_SNC_FW_HUB
+	bool "Hub"
+	---help---
+		The input firmware's job and sensor jobs in one image, each
+		switched on by a message and costing nothing until then.  The
+		one sensor job so far makes up an accelerometer signal, so
+		that batching, time stamps and everything downstream can be
+		checked before a sensor is wired.
+
 endchoice
+
+config DA1470X_SNC_INPUT
+	bool
+	default y if DA1470X_SNC_FW_INPUT || DA1470X_SNC_FW_HUB
+	---help---
+		The firmware that was chosen watches pins for the M33.
+
+config DA1470X_SNC_SENSOR
+	bool "Sensors measured by the controller"
+	default n
+	depends on DA1470X_SNC_FW_HUB && DA1470X_TICKLESS && SENSORS
+	---help---
+		Present what the hub firmware samples as NuttX sensor devices.
+		The controller sends its samples in batches, each sample with
+		the time it was taken on the M33's own clock, and the M33 is
+		woken once per batch.
+
+		The time stamps come from the timer the tickless system time
+		counts on, which is why DA1470X_TICKLESS is needed.
+
+config DA1470X_SNC_SENSOR_NBUFFER
+	int "Samples buffered per sensor"
+	default 48
+	range 1 512
+	depends on DA1470X_SNC_SENSOR
+	---help---
+		A batch arrives all at once, up to 39 samples, so a buffer
+		shorter than a batch loses the start of every one.
 
 config DA1470X_SNC_RXQUEUE
 	int "Messages queued for /dev/snc0"

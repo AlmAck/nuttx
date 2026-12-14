@@ -119,6 +119,9 @@ endif
 
 ifeq ($(CONFIG_DA1470X_SNC),y)
 CHIP_CSRCS += da1470x_snc.c
+ifeq ($(CONFIG_DA1470X_SNC_SENSOR),y)
+CHIP_CSRCS += da1470x_snc_sensor.c
+endif
 CHIP_ASRCS += da1470x_snc_image.S
 
 # The sensor node controller's firmware is a separate Cortex-M0+ program,
@@ -131,14 +134,18 @@ SNC_ELF    = $(SNC_DIR)$(DELIM)snc_fw.elf
 ifeq ($(CONFIG_DA1470X_SNC_FW_DEMO),y)
 SNC_APP    = app_demo.c
 else ifeq ($(CONFIG_DA1470X_SNC_FW_INPUT),y)
-SNC_APP    = app_input.c
+SNC_APP    = app_input.c job_input.c
+else ifeq ($(CONFIG_DA1470X_SNC_FW_HUB),y)
+SNC_APP    = app_hub.c job_input.c job_synth.c
 endif
 
 SNC_SRCS   = $(SNC_DIR)$(DELIM)snc_start.S $(SNC_DIR)$(DELIM)snc_rt.c
-SNC_SRCS  += $(SNC_DIR)$(DELIM)$(SNC_APP)
+SNC_SRCS  += $(addprefix $(SNC_DIR)$(DELIM),$(SNC_APP))
 SNC_DEPS   = $(SNC_SRCS) $(SNC_DIR)$(DELIM)snc.ld $(SNC_DIR)$(DELIM)snc_rt.h
+SNC_DEPS  += $(SNC_DIR)$(DELIM)job_input.h $(SNC_DIR)$(DELIM)job_synth.h
 SNC_DEPS  += $(SNC_DIR)$(DELIM)..$(DELIM)da1470x_snc_ipc.h
 SNC_DEPS  += $(TOPDIR)$(DELIM)include$(DELIM)arch$(DELIM)chip$(DELIM)snc.h
+SNC_DEPS  += $(TOPDIR)$(DELIM)include$(DELIM)arch$(DELIM)chip$(DELIM)snc_timebase.h
 SNC_DEPS  += $(TOPDIR)$(DELIM)include$(DELIM)nuttx$(DELIM)config.h
 
 SNC_CFLAGS  = -mcpu=cortex-m0plus -mthumb -Os -g -std=gnu11
