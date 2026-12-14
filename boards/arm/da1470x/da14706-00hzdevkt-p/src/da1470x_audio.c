@@ -68,6 +68,26 @@ static const struct da1470x_audio_config_s g_mic_config =
 #endif
 
 /****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: board_mic_power
+ *
+ * Description:
+ *   Give the microphone its supply.  The recording path and the voice
+ *   detector listen to the same microphone, and either can be built
+ *   without the other, so both ask for it.
+ *
+ ****************************************************************************/
+
+static void board_mic_power(void)
+{
+  da1470x_gpio_config(BOARD_MIC_PWR_PIN);
+  da1470x_gpio_write(BOARD_MIC_PWR_PIN, true);
+}
+
+/****************************************************************************
  * Public Functions
  ****************************************************************************/
 
@@ -75,8 +95,8 @@ static const struct da1470x_audio_config_s g_mic_config =
  * Name: da1470x_audio_setup
  *
  * Description:
- *   Mux the pins of the pulse density interface and register the
- *   microphone as an audio device.
+ *   Put the amplifier's pads in analogue mode, power the microphone and
+ *   register it as an audio device.
  *
  ****************************************************************************/
 
@@ -93,8 +113,7 @@ int da1470x_audio_setup(void)
 
   da1470x_gpio_config(BOARD_PGA_P_PIN);
   da1470x_gpio_config(BOARD_PGA_N_PIN);
-  da1470x_gpio_config(BOARD_MIC_PWR_PIN);
-  da1470x_gpio_write(BOARD_MIC_PWR_PIN, true);
+  board_mic_power();
 
   lower = da1470x_audio_initialize(&g_mic_config);
   if (lower == NULL)
@@ -118,14 +137,17 @@ int da1470x_audio_setup(void)
  * Name: da1470x_vad_setup
  *
  * Description:
- *   Register the voice activity detector.  It is left standing by; a mode
- *   change through its device starts it listening.
+ *   Power the microphone and register the voice activity detector.  It is
+ *   left standing by; a mode change through its device starts it
+ *   listening.  The detector has a pin of its own, so there is nothing to
+ *   mux.
  *
  ****************************************************************************/
 
 #ifdef CONFIG_DA1470X_VAD
 int da1470x_vad_setup(void)
 {
+  board_mic_power();
   return da1470x_vad_register("/dev/vad0", NULL);
 }
 #endif
