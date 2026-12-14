@@ -786,6 +786,11 @@ config DA1470X_VAD
 		while the rest of the chip sleeps, so it can be used as a
 		wake-up source.
 
+		Its input is analogue only: it listens to an analogue
+		microphone on its own pin, powered from the 3V rail all the
+		time.  A digital microphone on the pulse density interface
+		cannot feed it.
+
 		Detections are read from a character device, conventionally
 		/dev/vad0.
 
