@@ -26,11 +26,17 @@
  *
  * Two things about the hardware shape this driver.  Its settings may only
  * be changed while it is standing by or asleep, never while it listens;
- * and a detection does not stop it listening.  The programming sequence
- * in the datasheet ends with software putting the block to sleep once the
- * interrupt has been taken, so the interrupt handler does that and leaves
- * it there.  Listening again is a mode change the reader makes when it is
- * ready for the next sound.
+ * and after a detection it has to be asleep until someone wants the next
+ * one.  The programming sequence in the datasheet ends with software
+ * putting the block to sleep once the interrupt has been taken, so the
+ * interrupt handler does that and leaves it there.  Listening again is a
+ * mode change the reader makes when it is ready for the next sound.
+ *
+ * Whether the block would also stop by itself is not established.  On
+ * the kit, a handler that wrote nothing gave one detection per clap,
+ * which suggests it does; the datasheet's sequence suggests it does not.
+ * Reading VAD_CTRL3 on entry to the handler, before the write below,
+ * would settle it.  The write is right either way.
  */
 
 /****************************************************************************
@@ -314,12 +320,12 @@ static int vad_interrupt(int irq, void *context, void *arg)
   struct vad_event_s *evt;
 
   /* Stop listening before the flag is cleared, so that nothing can be
-   * detected in between.  The block does not do this by itself: until
-   * the sleep bit is written it goes on listening, whatever this driver
-   * believes.  A sound that stays above the threshold would otherwise be
-   * reported over and over for as long as it lasts, which is no use to
-   * anything waiting for one sound to act on.  Who listens again, and
-   * when, is the caller's decision.
+   * detected in between, and so that the hardware is in the mode this
+   * driver reports whether or not the block went to sleep by itself.  A
+   * sound that stays above the threshold must not be reported over and
+   * over for as long as it lasts, which is no use to anything waiting
+   * for one sound to act on.  Who listens again, and when, is the
+   * caller's decision.
    */
 
   putreg32(getreg32(DA1470X_VAD_CTRL3) | VAD_CTRL3_SLEEP,

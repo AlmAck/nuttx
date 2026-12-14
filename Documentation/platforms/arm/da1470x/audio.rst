@@ -136,14 +136,18 @@ to standby and back.
 After a detection
 -----------------
 
-The block does not stop listening by itself.  The interrupt handler writes
-the sleep bit, as the programming sequence in the datasheet asks, and the
-block stays asleep until the reader sets ``VAD_MODE_LISTENING`` again.  A
-sound that lasts would otherwise be reported for as long as it does.
+The interrupt handler writes the sleep bit, as the programming sequence
+in the datasheet asks, and the block stays asleep until the reader sets
+``VAD_MODE_LISTENING`` again.  A sound that lasts would otherwise be
+reported for as long as it does.
 
-Earlier versions of the driver recorded the block as asleep without
-writing the bit.  The measurement of one detection per clap was made with
-that version, and has not been repeated.
+Whether the block also stops listening by itself is not established.
+Earlier versions of the driver wrote nothing in the handler and one
+detection per clap was measured with them, which suggests that it does;
+the datasheet's sequence suggests that it does not.  Reading
+``VAD_CTRL3`` on entry to the handler, before the write, would settle it
+and has not been done.  The measurement has not been repeated with the
+write in place.
 
 Clock
 -----
@@ -179,12 +183,12 @@ it depends on the resume path described in :doc:`extended_sleep`.  When
 that exists, this is what is missing:
 
 * A 3 V rail in sleep.  The detector and the microphone are both supplied
-  from V30.  ``da1470x_pwr_init()`` enables the regulators for the active
-  state only; neither ``LDO_V30_SLEEP_EN`` nor ``LDO_RET_V30_SLEEP_EN`` of
-  ``POWER_CTRL_REG`` is set anywhere.  The datasheet's table has the
-  retention regulator on in this mode and the full one optional; whether
-  the retention regulator holds the microphone's supply clean enough is a
-  bench question.
+  from V30.  ``POWER_CTRL_REG`` resets with ``LDO_RET_V30_SLEEP_EN`` set,
+  and ``da1470x_pwr_init()`` only adds bits to that register, so by the
+  datasheet the retention regulator is already on in sleep; the full
+  regulator (``LDO_V30_SLEEP_EN``) is not.  Neither has been read back on
+  the kit, and whether the retention regulator holds the microphone's
+  supply clean enough is a bench question.
 * The microphone's supply pin, P0.21, held high across the sleep by its
   pad latch.
 * The detector's clock running in sleep, which the low power clock does.
@@ -209,5 +213,5 @@ time, choosing the clock edge with the path's ``pdm_swap``, needs none of
 that.
 
 The board's ``BOARD_PDM_CLK_PIN`` and ``BOARD_PDM_DATA_PIN`` are P1.02 and
-P1.10.  No code muxes them yet, and P1.02 drives an LED on the kit as it
-stands.
+P1.10.  No code muxes them yet.  On the kit as it stands P1.02 drives an
+LED and P1.10 is the RTS line of UART1.

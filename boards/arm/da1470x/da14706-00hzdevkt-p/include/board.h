@@ -285,9 +285,11 @@
  * among them: those are the amplifier's inputs above.
  *
  * The pulse density pair is where a digital microphone is expected to be
- * wired.  P1.02 drives an LED on the kit as it stands.  P1.10 appears in
- * both sets, so only one of the two interfaces can be muxed at a time
- * with these choices.
+ * wired.  Neither pin is free on the kit as it stands: P1.02 drives an
+ * LED and P1.10 is BOARD_UART1_RTS_PIN.  P1.10 also appears in both sets
+ * below, so only one of the two interfaces can be muxed at a time with
+ * these choices, and P1.13 is shared with SPI0 and the PSRAM.  They are
+ * placeholders to be settled by whatever board first uses them.
  */
 
 #define BOARD_PDM_DATA_PIN  (GPIO_INPUT | GPIO_FUNC_PDM_DATA | \
