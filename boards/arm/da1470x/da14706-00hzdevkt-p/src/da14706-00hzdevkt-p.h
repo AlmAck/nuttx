@@ -149,6 +149,7 @@ int da1470x_lpm012m134b_initialize(void);
 
 #ifdef CONFIG_DA1470X_PWMLED
 int da1470x_pwmled_setup(void);
+#endif
 
 /****************************************************************************
  * Name: da1470x_audio_setup
@@ -173,7 +174,6 @@ int da1470x_audio_setup(void);
 
 #ifdef CONFIG_DA1470X_VAD
 int da1470x_vad_setup(void);
-#endif
 #endif
 
 /****************************************************************************
