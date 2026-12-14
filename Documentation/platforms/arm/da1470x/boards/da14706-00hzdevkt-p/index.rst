@@ -330,6 +330,14 @@ audio
 1024 bytes and there are three of them, a size that has been built and
 not yet run; see the chip's audio page.
 
+snc
+---
+
+``nsh_cpuapp`` plus the sensor node controller with its hub firmware,
+``/dev/buttons`` served by it, and the accelerometer it makes up as
+``/dev/uorb/sensor_accel1``, with ``buttons`` and ``uorb_listener`` to
+watch them.  Built, not yet run.
+
 lvgl
 ----
 

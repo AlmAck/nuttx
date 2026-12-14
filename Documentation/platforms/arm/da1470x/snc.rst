@@ -102,13 +102,17 @@ events faster than they are read loses them, and counts the loss.
 Message types ``0x0000``-``0x00ff`` belong to the framework (``PING``,
 ``PONG``, ``LOG``); ``0x0100`` and up to the application.
 
+The protocol is at version 3.  Version 3 added the time base and the
+sensor messages described below, and made ``struct snc_status_s`` longer.
+
 ``/dev/snc0``
 -------------
 
 One message per ``write()`` and per ``read()``, as ``struct snc_msg_s``
 trimmed to its payload; ``poll()`` reports ``POLLIN`` when one is waiting.
-``SNCIOC_STATUS`` returns the state, heartbeat, fault PC and LR and the
-drop counters; ``SNCIOC_STOP`` and ``SNCIOC_START`` stop and reload it.
+``SNCIOC_STATUS`` returns the state, heartbeat, fault PC and LR, the
+drop counters and the sensor counters; ``SNCIOC_STOP`` and
+``SNCIOC_START`` stop and reload it.
 
 The demo firmware
 =================
@@ -142,12 +146,114 @@ has the controller watch both pins and calls the button upper half's
 handler for every settled press and release, from the low priority work
 queue.  ``/dev/buttons`` then wakes a reader that sleeps in ``poll()``,
 without the M33 polling the buttons or taking an interrupt per bounce.
-Without the input firmware the board arms no button interrupt (see
-``da1470x_buttons.c`` for why).
+Without a firmware that has the input job (this one or the hub) the
+board arms no button interrupt (see ``da1470x_buttons.c`` for why).
 
 Checked on the kit with LED1 (P0.31), which the M33 can drive: every
 transition arrived as exactly one event, and a write that did not change
 the pin produced none.
+
+Time
+====
+
+A sample taken while the M33 sleeps is only useful with the moment it was
+taken, on the M33's clock.
+
+The M33's system time is a count of the low power clock on a free running
+24 bit timer (TIMER2 by default, ``CONFIG_DA1470X_TICKLESS_TIMER``),
+extended to 64 bits by the tickless driver.  The M33 names that timer in
+the shared area and the controller reads the same register, so the
+controller stamps with the raw count and nothing else is shared.  The M33
+resolves a raw count when it handles the message: the full count is the
+latest one, not after now, whose low 24 bits match.
+
+``<arch/chip/snc_timebase.h>`` holds the resolution and the conversion of
+a count to time.  It needs only ``<stdint.h>``, so it can be tested on a
+host, and the tickless driver converts through the same function, so a
+stamp is a reading of ``CLOCK_MONOTONIC`` and cannot round differently
+from one.
+
+* The counter wraps every 512 s at 32768 Hz.  A stamp has to be resolved
+  within half of that; one that looks older is refused, not guessed.
+* The rate used is the nominal rate of the low power clock, the same one
+  the system time uses.  With the RC oscillator both are off by the same
+  amount; a measured rate would have to go into the tickless driver to
+  help either.
+* The datasheet gives the controller access to every APB peripheral, the
+  timers among them.  That it reads the timer correctly has not been
+  checked on the kit.
+
+The hub firmware
+================
+
+``CONFIG_DA1470X_SNC_FW_HUB`` is the input firmware's job and sensor jobs
+in one image (``snc/app_hub.c``).  Each is switched on by a message; the
+timer is stopped while neither wants it.
+
+A sensor job is started with ``SNC_SENSOR_CONFIG`` (job, interval, samples
+per batch; an interval of zero stops it) and sends ``SNC_SENSOR_BATCH``:
+
+============  ==========================================================
+Field         Meaning
+============  ==========================================================
+``job``       Which job
+``flags``     ``RESYNC``: the timing starts afresh with this batch
+``n``         Samples that follow
+``t0``        Raw count of the time base when the first was taken
+``dt``        Counts from one sample to the next
+``seq``       Index of the first sample since the job was switched on
+``tq``        Raw count when the batch was queued
+============  ==========================================================
+
+The period is a whole number of 5 ms timer ticks, so it is the requested
+one only nearly: 100 Hz from a 32768 Hz clock is 328 counts, 99.9 Hz.
+``dt`` is the real one, and ``snc_sensor_period()`` gives it to both
+processors.  While the input job is watching, the timer ticks every 5 ms
+and a sensor samples every so many ticks; otherwise it ticks once per
+sample.
+
+Samples are stamped from an origin read once and a count of periods, not
+by reading the clock at every wake-up, so the time the controller takes to
+wake does not end up in the data.  The origin is moved back when a later
+wake-up shows it was read late.  If ticks and time base come to disagree
+by a period or more the job starts its timing again and sets ``RESYNC``.
+
+The only job so far, ``job_synth.c``, makes up an accelerometer in
+mm/s^2: x is the sample's index modulo 1000, y a sine of 64 samples to
+the turn, z gravity.  Order, spacing and loss can be read from the values.
+It is integer C with no register access and no header but ``<stdint.h>``,
+which is the rule for the detectors that will follow it: the same source
+builds for the controller and for a test on a host.
+
+The sensor device
+-----------------
+
+``CONFIG_DA1470X_SNC_SENSOR`` (``da1470x_snc_sensor.c``) presents the job
+as a NuttX sensor.  The devkit registers it as
+``/dev/uorb/sensor_accel1``: instance 1, so that nothing takes it for a
+real accelerometer.  Activating the device, its interval and its batch
+latency become the configuration message; every sample of a batch is
+pushed with its own time stamp, and the M33 is woken once per batch.
+
+* The interval handed back is the one really used: 10009 us for 100 Hz.
+* A batch holds at most 39 samples, and the device buffers
+  ``CONFIG_DA1470X_SNC_SENSOR_NBUFFER`` of them, 48 by default.
+* A batch too old to resolve is dropped and counted (``sensor_stale``).
+* Samples missing between two batches are counted (``sensor_gaps``) and
+  not made up; a reader sees the hole as a jump in time.
+* A batch that restarts the timing is delivered and counted
+  (``sensor_resync``).
+* Time never runs backwards within the topic: a batch that would start at
+  or before the last sample pushed is moved to one period after it, and
+  counted (``sensor_clamped``).
+
+What has been checked: the three firmwares build; the hub firmware's
+source and the M33's handling of its batches ran on a host against a
+simulated timer for ten minutes at 25 Hz and at 100 Hz, across the wrap of
+the counter, with late wake-ups, lost ticks and a lost batch injected.
+Nothing of this section has run on the controller.  In particular the
+period of TIMER6 is taken to be the value written plus one count; if it is
+not, ``sensor_resync`` will climb within seconds.
 
 Power and deep sleep
 ====================
