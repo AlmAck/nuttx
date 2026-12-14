@@ -71,6 +71,7 @@
 #include "da1470x_clockconfig.h"
 #include "da1470x_pmu.h"
 #include "da1470x_snc.h"
+#include "da1470x_tickless.h"
 #include "da1470x_snc_ipc.h"
 
 #ifdef CONFIG_DA1470X_PDC
@@ -565,6 +566,16 @@ int da1470x_snc_start(void)
   g_shared->magic    = SNC_IPC_MAGIC;
   g_shared->version  = SNC_IPC_VERSION;
   g_shared->lpclk_hz = da1470x_get_lpclk();
+#ifdef CONFIG_DA1470X_TICKLESS
+  /* The timer the system time counts on, which the controller may read
+   * to stamp what it measures, and the rate those counts are converted
+   * with.  See <arch/chip/snc_timebase.h>.
+   */
+
+  g_shared->lpclk_hz = da1470x_tickless_freq();
+  g_shared->timebase = CONFIG_DA1470X_TICKLESS_TIMER == 1 ?
+                       SNC_TIMEBASE_TIMER : SNC_TIMEBASE_TIMER2;
+#endif
   g_shared->state    = SNC_STATE_OFF;
 
   memcpy((FAR void *)DA1470X_SNC_CODE_BASE, g_da1470x_snc_image,
@@ -665,6 +676,17 @@ void da1470x_snc_getstatus(FAR struct snc_status_s *status)
   status->deep_sleep     = g_shared->deep_sleep;
   status->sleeps         = g_shared->sleeps;
   status->resumes        = g_shared->resumes;
+
+  status->sensor_batches = 0;
+  status->sensor_samples = 0;
+  status->sensor_stale   = 0;
+  status->sensor_resync  = 0;
+  status->sensor_gaps    = 0;
+  status->sensor_clamped = 0;
+
+#ifdef CONFIG_DA1470X_SNC_SENSOR
+  da1470x_snc_sensor_getstatus(status);
+#endif
 }
 
 /****************************************************************************

@@ -38,6 +38,7 @@
 
 #ifndef __ASSEMBLY__
 #  include <stdint.h>
+#  include <arch/chip/snc_timebase.h>
 #endif
 
 #ifdef __NuttX__
@@ -79,6 +80,36 @@
 #define SNC_INPUT_EVENT         0x0201  /* SNC -> M33: snc_input_event_s */
 
 #define SNC_INPUT_NPORTS        3
+
+/* Sensor jobs (CONFIG_DA1470X_SNC_FW_HUB): the controller samples at a
+ * rate it is given and sends what it measured in batches, each stamped so
+ * that the M33 can put every sample on its own time line without having
+ * been awake when it was taken.  See <arch/chip/snc_timebase.h>.
+ */
+
+#define SNC_SENSOR_CONFIG       0x0300  /* M33 -> SNC: snc_sensor_config_s */
+#define SNC_SENSOR_BATCH        0x0301  /* SNC -> M33: snc_sensor_batch_s
+                                         *             and its samples */
+
+#define SNC_SENSOR_JOB_SYNTH    1       /* A made-up accelerometer */
+
+/* The controller's sample clock ticks every 5 ms, which is also how often
+ * the input job looks at its pins, and a sensor job samples on a whole
+ * number of those ticks.
+ */
+
+#define SNC_SENSOR_TICK_US      5000
+
+#define SNC_SENSOR_FLAG_RESYNC  0x01    /* Timing starts afresh with this
+                                         * batch: its first, or the
+                                         * controller found its sample
+                                         * clock and the timebase apart */
+
+/* The time base of the stamps, in snc_shared_s.timebase */
+
+#define SNC_TIMEBASE_NONE       0       /* The M33 has no such timer */
+#define SNC_TIMEBASE_TIMER      1
+#define SNC_TIMEBASE_TIMER2     2
 
 /* Controller states */
 
@@ -126,6 +157,14 @@ struct snc_status_s
   uint32_t deep_sleep;          /* Allowed to sleep with PD_SNC down */
   uint32_t sleeps;              /* Deep sleeps entered */
   uint32_t resumes;             /* Of which ended in a power loss */
+  uint32_t sensor_batches;      /* Sensor batches delivered */
+  uint32_t sensor_samples;      /* Samples in them */
+  uint32_t sensor_stale;        /* Batches too old to stamp, dropped */
+  uint32_t sensor_resync;       /* Batches that restarted the timing */
+  uint32_t sensor_gaps;         /* Times samples were missing between two
+                                 * batches */
+  uint32_t sensor_clamped;      /* Batches moved later so that time did
+                                 * not run backwards */
 };
 
 /* SNCIOC_PDTEST: switch PD_SNC off for ms milliseconds, with the
@@ -188,6 +227,75 @@ struct snc_input_event_s
   uint32_t changed;
   uint32_t count;               /* Events sent so far */
 };
+
+/* Start, change or stop a sensor job.  The controller samples every
+ * interval_us as nearly as its clock allows, and sends a batch when it
+ * holds batch_n samples or as many as fit in one message, whichever is
+ * fewer.  An interval of zero stops the job.
+ */
+
+struct snc_sensor_config_s
+{
+  uint8_t  job;                 /* SNC_SENSOR_JOB_* */
+  uint8_t  reserved;
+  uint16_t batch_n;             /* Samples per batch; 0 selects 1 */
+  uint32_t interval_us;         /* 0 stops the job */
+};
+
+/* What every batch starts with; n samples follow.  The times are counts
+ * of the timer named by snc_shared_s.timebase, of which the low 24 bits
+ * mean something.  Sample i was taken at t0 + i * dt.
+ *
+ * dt is the period the controller really samples at, which is the
+ * requested one rounded to whole counts: 100 Hz from a 32768 Hz clock is
+ * 328 counts, 99.9 Hz.
+ *
+ * A batch has to be resolved within SNC_TB_GUARD counts of tq (256 s at
+ * 32768 Hz) for its times to be right; one that looks older is dropped
+ * by the M33 and counted, not stamped.
+ */
+
+struct snc_sensor_batch_s
+{
+  uint8_t  job;
+  uint8_t  flags;               /* SNC_SENSOR_FLAG_* */
+  uint16_t n;                   /* Samples that follow */
+  uint32_t t0;                  /* When the first of them was taken */
+  uint32_t dt;                  /* Counts from one to the next */
+  uint32_t seq;                 /* Index of the first since the job began */
+  uint32_t tq;                  /* The timer when the batch was queued */
+};
+
+/* A sample of SNC_SENSOR_JOB_SYNTH, in mm/s^2.  x is the sample's index
+ * modulo 1000, so whoever receives it can tell order and loss from the
+ * values alone; y is a slow sine; z is gravity.
+ */
+
+struct snc_sensor_accel_s
+{
+  int16_t x;
+  int16_t y;
+  int16_t z;
+};
+
+/* The period a sensor job really runs at, in counts of the low power
+ * clock, for a requested one in microseconds: the nearest whole number of
+ * sample clock ticks, at least one.  Both processors work it out with
+ * this, so the M33 can say what the rate will be before a sample exists.
+ */
+
+static inline uint32_t snc_sensor_period(uint32_t interval_us, uint32_t hz)
+{
+  uint32_t tick = snc_tb_us2count(SNC_SENSOR_TICK_US, hz);
+  uint32_t want = snc_tb_us2count(interval_us, hz);
+  uint32_t n    = (want + tick / 2) / tick;
+
+  return (n == 0 ? 1 : n) * tick;
+}
+
+#define SNC_SENSOR_ACCEL_MAX \
+  ((SNC_MSG_MAX_PAYLOAD - sizeof(struct snc_sensor_batch_s)) / \
+   sizeof(struct snc_sensor_accel_s))
 
 /****************************************************************************
  * Public Function Prototypes

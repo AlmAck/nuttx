@@ -332,17 +332,30 @@ void snc_rt_wait(void)
 void snc_timer_start(uint32_t period_ms)
 {
   uint32_t hz = g_snc_shared->lpclk_hz;
-  uint32_t reload;
+
+  if (period_ms == 0 || hz == 0)
+    {
+      snc_timer_start_counts(0);
+    }
+  else
+    {
+      snc_timer_start_counts((uint32_t)(((uint64_t)hz * period_ms + 500) /
+                                        1000));
+    }
+}
+
+void snc_timer_start_counts(uint32_t counts)
+{
+  uint32_t reload = counts;
 
   putreg32(0, SNC_TIMER_CTRL);
   snc_irq_disable(SNC_IRQ_TIMER6);
 
-  if (period_ms == 0 || hz == 0)
+  if (counts == 0)
     {
       return;
     }
 
-  reload = (uint32_t)(((uint64_t)hz * period_ms + 500) / 1000);
   if (reload < 2)
     {
       reload = 2;
@@ -365,4 +378,26 @@ void snc_timer_start(uint32_t period_ms)
            TIMER_CTRL_TIM_EN, SNC_TIMER_CTRL);
 
   snc_irq_enable(SNC_IRQ_TIMER6);
+}
+
+bool snc_timebase_read(uint32_t *count)
+{
+  uintptr_t base;
+
+  switch (g_snc_shared->timebase)
+    {
+      case SNC_TIMEBASE_TIMER:
+        base = DA1470X_TIMER_BASE;
+        break;
+
+      case SNC_TIMEBASE_TIMER2:
+        base = DA1470X_TIMER2_BASE;
+        break;
+
+      default:
+        return false;
+    }
+
+  *count = getreg32(base + DA1470X_TIMER_TIMER_VAL_OFFSET) & 0x00ffffff;
+  return true;
 }

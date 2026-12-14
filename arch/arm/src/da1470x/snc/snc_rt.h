@@ -102,6 +102,18 @@ void snc_rt_wait(void);
 
 void snc_timer_start(uint32_t period_ms);
 
+/* The same with the period in counts of the low power clock, for a
+ * caller that needs to know exactly how long a tick is.
+ */
+
+void snc_timer_start_counts(uint32_t counts);
+
+/* Read the timer the M33's system time counts on: 24 bits, free running.
+ * Returns false when the M33 has named none.
+ */
+
+bool snc_timebase_read(uint32_t *count);
+
 /* NVIC */
 
 void snc_irq_enable(int irq);

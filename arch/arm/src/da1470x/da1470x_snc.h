@@ -102,6 +102,28 @@ void da1470x_snc_stop(void);
 
 void da1470x_snc_getstatus(struct snc_status_s *status);
 
+/****************************************************************************
+ * Name: da1470x_snc_sensor_initialize
+ *
+ * Description:
+ *   Register the accelerometer the hub firmware makes up as a sensor
+ *   device, /dev/uorb/sensor_accel<devno>.  The controller has to be
+ *   running the hub firmware; nothing is sampled until the device is
+ *   activated.
+ *
+ * Returned Value:
+ *   Zero on success, a negated errno otherwise.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_DA1470X_SNC_SENSOR
+int da1470x_snc_sensor_initialize(int devno);
+
+/* Fill in the sensor_* members of the status */
+
+void da1470x_snc_sensor_getstatus(struct snc_status_s *status);
+#endif
+
 #undef EXTERN
 #if defined(__cplusplus)
 }
