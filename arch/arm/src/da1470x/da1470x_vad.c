@@ -149,12 +149,14 @@ static struct da1470x_vad_dev_s g_vad =
  *   so the wake-up does not need the 32 MHz oscillator started, and not
  *   asking for it is what makes this a cheap way to be woken.
  *
- *   The lock must be held.
+ *   Called with the lock held, and from the interrupt handler, which
+ *   cannot take it.  The critical section is what keeps the two apart.
  *
  ****************************************************************************/
 
 static void vad_update_wakeup(struct da1470x_vad_dev_s *priv)
 {
+  irqstate_t flags = enter_critical_section();
   bool want = priv->wakeup && priv->mode == VAD_MODE_LISTENING;
 
   if (want && priv->pdc_entry < 0)
@@ -176,6 +178,8 @@ static void vad_update_wakeup(struct da1470x_vad_dev_s *priv)
       da1470x_pdc_remove(priv->pdc_entry);
       priv->pdc_entry = -1;
     }
+
+  leave_critical_section(flags);
 }
 
 /****************************************************************************
@@ -189,6 +193,7 @@ static void vad_update_wakeup(struct da1470x_vad_dev_s *priv)
 
 static void vad_write_mode(struct da1470x_vad_dev_s *priv, uint8_t mode)
 {
+  irqstate_t flags = enter_critical_section();
   uint32_t regval = getreg32(DA1470X_VAD_CTRL3);
 
   regval &= ~(VAD_CTRL3_SB | VAD_CTRL3_SLEEP);
@@ -213,6 +218,7 @@ static void vad_write_mode(struct da1470x_vad_dev_s *priv, uint8_t mode)
   priv->mode = mode;
 
   vad_update_wakeup(priv);
+  leave_critical_section(flags);
 }
 
 /****************************************************************************
@@ -318,6 +324,13 @@ static int vad_interrupt(int irq, void *context, void *arg)
   putreg32(getreg32(DA1470X_VAD_CTRL3) | VAD_CTRL3_SLEEP,
            DA1470X_VAD_CTRL3);
   priv->mode = VAD_MODE_SLEEP;
+
+  /* It is no longer a reason to wake the system, so give the wake-up
+   * entry back.  Left in place it would sit in the table, one of
+   * sixteen, until the next mode change.
+   */
+
+  vad_update_wakeup(priv);
 
   putreg32(getreg32(DA1470X_VAD_CTRL4) | VAD_CTRL4_IRQ_FLAG,
            DA1470X_VAD_CTRL4);
