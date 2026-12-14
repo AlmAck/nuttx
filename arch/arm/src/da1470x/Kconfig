@@ -778,6 +778,7 @@ config DA1470X_AUDIO_NBUFFERS
 config DA1470X_VAD
 	bool "Voice activity detector"
 	default n
+	depends on DA1470X_PDC
 	---help---
 		The always-on block that listens for a sound louder than the
 		background noise and raises an interrupt.  It runs from the
