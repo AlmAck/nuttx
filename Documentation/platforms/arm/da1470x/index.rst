@@ -211,7 +211,8 @@ GPU         Yes     Register-level D/AVE 2D fill, blit, texture mapping
 PWMLED      Yes     Three LED sinks as a PWM lower half
 GPADC       Yes     Supply channels and four pins, in millivolts
 Charger     Yes     Battery charger lower half, ``/dev/charger0``
-Audio       Yes     Microphone capture and voice activity detector
+Audio       Yes     Microphone capture and voice activity detector; see
+                    :doc:`audio` for what has been run
 OTP/TCS     Yes     Factory trim values, applied at boot and for the radio
 BLE         Yes     CMAC firmware loader and HCI transport over mailbox
 SNC         Yes     Firmware built from source, mailbox, deep sleep
@@ -391,6 +392,7 @@ switched off.  See :doc:`snc`.
    :maxdepth: 1
 
    snc
+   audio
 
 Work in progress
 ================
