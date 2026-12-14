@@ -52,6 +52,7 @@
 #include <nuttx/irq.h>
 #include <nuttx/clock.h>
 #include <sys/param.h>
+#include <arch/chip/snc_timebase.h>
 
 #include "arm_internal.h"
 #include "hardware/da1470x_timer.h"
@@ -177,11 +178,17 @@ static uint64_t tl_getcount(void)
 
 static void tl_count2ts(uint64_t count, struct timespec *ts)
 {
-  uint64_t sec = count / g_tickless.freq;
+  uint64_t sec;
+  uint32_t nsec;
+
+  /* The same arithmetic that stamps what the sensor node controller
+   * measures, so that its time and this clock cannot round differently.
+   */
+
+  snc_tb_count2time(count, g_tickless.freq, &sec, &nsec);
 
   ts->tv_sec  = (time_t)sec;
-  ts->tv_nsec = (long)(((count - sec * g_tickless.freq) * NSEC_PER_SEC) /
-                       g_tickless.freq);
+  ts->tv_nsec = (long)nsec;
 }
 
 static uint64_t tl_ts2count(const struct timespec *ts)
@@ -401,6 +408,28 @@ int up_timer_gettime(struct timespec *ts)
 
   leave_critical_section(flags);
   return OK;
+}
+
+/****************************************************************************
+ * Name: da1470x_tickless_count
+ ****************************************************************************/
+
+uint64_t da1470x_tickless_count(void)
+{
+  irqstate_t flags = enter_critical_section();
+  uint64_t count = tl_getcount();
+
+  leave_critical_section(flags);
+  return count;
+}
+
+/****************************************************************************
+ * Name: da1470x_tickless_freq
+ ****************************************************************************/
+
+uint32_t da1470x_tickless_freq(void)
+{
+  return g_tickless.freq;
 }
 
 /****************************************************************************

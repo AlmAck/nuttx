@@ -27,6 +27,8 @@
 
 #include <nuttx/config.h>
 
+#include <stdint.h>
+
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -43,6 +45,37 @@
 #else
 #  define DA1470X_TICKLESS_PDC_TRIG  DA1470X_PDC_PERIPH_TIMER2
 #endif
+
+/****************************************************************************
+ * Public Function Prototypes
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: da1470x_tickless_count
+ *
+ * Description:
+ *   The system time as it is kept: counts of the low power clock since
+ *   the timer was started, read from the hardware now and extended to 64
+ *   bits.  up_timer_gettime() is this number converted.
+ *
+ *   It exists for code that has to place a raw reading of the same timer,
+ *   taken elsewhere, on the system's time line; see
+ *   <arch/chip/snc_timebase.h>.
+ *
+ ****************************************************************************/
+
+uint64_t da1470x_tickless_count(void);
+
+/****************************************************************************
+ * Name: da1470x_tickless_freq
+ *
+ * Description:
+ *   The rate, in Hz, at which the count above is converted to time.  This
+ *   is the nominal frequency of the low power clock, not a measurement.
+ *
+ ****************************************************************************/
+
+uint32_t da1470x_tickless_freq(void);
 
 #endif /* CONFIG_DA1470X_TICKLESS */
 
