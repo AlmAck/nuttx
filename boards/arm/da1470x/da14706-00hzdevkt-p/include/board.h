@@ -266,9 +266,10 @@
 /* Audio unit.  The kit carries an analogue microphone, a CMM-3729AT, fed
  * from P0.21 through a 100 ohm series resistor.  Its output reaches the
  * voice detector directly through a zero ohm link, and the amplifier
- * through a coupling capacitor.  Those inputs share their pads with P1.05 and P1.06, which come
- * out of reset as digital pins with a pull resistor, so both have to be
- * put in analogue mode or they load the microphone signal away.
+ * through a coupling capacitor.  The amplifier's inputs share their pads
+ * with P1.05 and P1.06, which come out of reset as digital pins with a
+ * pull resistor, so both have to be put in analogue mode or they load the
+ * microphone signal away.
  */
 
 #define BOARD_MIC_PWR_PIN   (GPIO_OUTPUT | GPIO_FUNC_GPIO | GPIO_PORT0 | \
@@ -279,17 +280,23 @@
                              GPIO_PORT1 | GPIO_PIN(6))
 
 /* Pins of the two serial audio interfaces.  Nothing on this kit uses
- * them; they are a free choice that has to be matched to whatever gets
- * wired up, and P1.05 and P1.06 must not be among them.
+ * them and no code refers to them yet; they are a free choice that has to
+ * be matched to whatever gets wired up, and P1.05 and P1.06 must not be
+ * among them: those are the amplifier's inputs above.
+ *
+ * The pulse density pair is where a digital microphone is expected to be
+ * wired.  P1.02 drives an LED on the kit as it stands.  P1.10 appears in
+ * both sets, so only one of the two interfaces can be muxed at a time
+ * with these choices.
  */
 
 #define BOARD_PDM_DATA_PIN  (GPIO_INPUT | GPIO_FUNC_PDM_DATA | \
-                             GPIO_PORT1 | GPIO_PIN(4))
+                             GPIO_PORT1 | GPIO_PIN(10))
 #define BOARD_PDM_CLK_PIN   (GPIO_OUTPUT | GPIO_FUNC_PDM_CLK | \
-                             GPIO_PORT1 | GPIO_PIN(5))
+                             GPIO_PORT1 | GPIO_PIN(2))
 
 #define BOARD_PCM_DI_PIN    (GPIO_INPUT | GPIO_FUNC_PCM_DI | \
-                             GPIO_PORT1 | GPIO_PIN(6))
+                             GPIO_PORT1 | GPIO_PIN(4))
 #define BOARD_PCM_DO_PIN    (GPIO_OUTPUT | GPIO_FUNC_PCM_DO | \
                              GPIO_PORT1 | GPIO_PIN(9))
 #define BOARD_PCM_FSC_PIN   (GPIO_OUTPUT | GPIO_FUNC_PCM_FSC | \
