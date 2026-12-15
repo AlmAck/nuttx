@@ -1475,6 +1475,7 @@ static int audio_ioctl(struct audio_lowerhalf_s *dev, int cmd,
 {
   struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)dev;
   struct ap_buffer_info_s *info;
+  irqstate_t flags;
 
   switch (cmd)
     {
@@ -1495,9 +1496,13 @@ static int audio_ioctl(struct audio_lowerhalf_s *dev, int cmd,
             return -EINVAL;
           }
 
-        nxmutex_lock(&priv->lock);
+        /* The interrupt that starts a buffer writes these, so a copy
+         * that is to be consistent is taken with it held off.
+         */
+
+        flags = enter_critical_section();
         *(struct da1470x_audio_flow_s *)arg = priv->flow;
-        nxmutex_unlock(&priv->lock);
+        leave_critical_section(flags);
         return OK;
 
       default:
