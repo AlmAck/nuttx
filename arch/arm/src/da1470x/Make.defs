@@ -166,6 +166,8 @@ $(SNC_BIN): $(SNC_DEPS)
 da1470x_snc_image$(OBJEXT): $(SNC_BIN)
 
 AFLAGS += -DDA1470X_SNC_IMAGE=\"$(SNC_BIN)\"
+
+EXTRADELFILE += $(SNC_BIN) $(SNC_ELF)
 endif
 
 ifeq ($(CONFIG_DA1470X_PWMLED),y)
