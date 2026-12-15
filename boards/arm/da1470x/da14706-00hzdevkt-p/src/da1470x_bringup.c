@@ -81,7 +81,8 @@
  *
  ****************************************************************************/
 
-#if defined(CONFIG_DA1470X_PDC) && defined(CONFIG_DA1470X_GPIO_IRQ)
+#if defined(CONFIG_DA1470X_PDC) && defined(CONFIG_DA1470X_GPIO_IRQ) && \
+    !defined(CONFIG_DA1470X_SNC_INPUT)
 static int da1470x_button_isr(int irq, void *context, void *arg)
 {
   return OK;
@@ -257,12 +258,18 @@ int da1470x_bringup(void)
    * wake-up block configuration.  Arming them here means a press wakes the
    * board whether or not anything has opened /dev/gpio1; a driver that
    * later attaches to the pin simply replaces the handler.
+   *
+   * Not when the sensor node controller watches the buttons.  It reports
+   * a settled press through its doorbell, which is a wake-up source of
+   * its own, so one mechanism is enough; and a pin interrupt as well
+   * would wake the M33 for every bounce, which is what handing the
+   * buttons to the controller was meant to stop.
    */
 
   da1470x_pdc_add(DA1470X_PDC_TRIG_PERIPHERAL, DA1470X_PDC_PERIPH_RTC_ALARM,
                   DA1470X_PDC_MASTER_CM33, DA1470X_PDC_FLAG_EN_XTAL);
 
-#ifdef CONFIG_DA1470X_GPIO_IRQ
+#if defined(CONFIG_DA1470X_GPIO_IRQ) && !defined(CONFIG_DA1470X_SNC_INPUT)
   da1470x_button_wakeup(GPIO_BUTTON1);
   da1470x_button_wakeup(GPIO_BUTTON2);
 #endif

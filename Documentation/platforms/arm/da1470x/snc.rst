@@ -268,7 +268,22 @@ pushed with its own time stamp, and the M33 is woken once per batch.
   or before the last sample pushed is moved to one period after it, and
   counted (``sensor_clamped``).
 
-What has been checked: the three firmwares build; the hub firmware's
+Run on the kit, with the hub firmware: ten minutes at 25 Hz and ten at
+100 Hz, 20 samples to a batch, read from ``/dev/uorb/sensor_accel1`` with
+``snccheck`` while the button listener was running.  15000 and 59960
+samples in 750 and 2998 batches; the counter never out of step, the time
+stamps always increasing and never after the clock, 40039-40040 us and
+10009-10010 us from one to the next; no gap, no batch too old, none
+malformed, nothing dropped by the controller, and one restart of the
+timing per start, the first batch.  The oldest sample was 763 ms and
+192 ms old when read, a batch's length.  So the controller reads the
+M33's timer, and TIMER6's period is the value written plus one count.
+
+K1 and K2, three presses each, arrived at ``/dev/buttons`` as twelve
+events, one per press and one per release, with the board arming no pin
+interrupt of its own.
+
+Checked before that, off the kit: the three firmwares build; the hub firmware's
 source and the M33's handling of its batches ran on a host against a
 simulated timer for ten minutes at 25 Hz and at 100 Hz, across the wrap of
 the counter, with late wake-ups, lost ticks and a lost batch injected.
