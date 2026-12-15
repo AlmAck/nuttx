@@ -38,7 +38,12 @@
  * Private Data
  ****************************************************************************/
 
-static uint8_t g_buf[SNC_MSG_MAX_PAYLOAD];
+/* A message's payload is read as the structure it carries, so the buffer
+ * has to be aligned like one.  The Cortex-M0+ faults on a word or a
+ * halfword at an odd address.
+ */
+
+static uint8_t g_buf[SNC_MSG_MAX_PAYLOAD] __attribute__((aligned(4)));
 
 /****************************************************************************
  * Public Functions
