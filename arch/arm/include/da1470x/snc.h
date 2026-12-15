@@ -165,6 +165,9 @@ struct snc_status_s
                                  * batches */
   uint32_t sensor_clamped;      /* Batches moved later so that time did
                                  * not run backwards */
+  uint32_t sensor_invalid;      /* Batches that made no sense, dropped */
+  uint32_t ring_resets;         /* Times the event ring was found out of
+                                 * step and emptied */
 };
 
 /* SNCIOC_PDTEST: switch PD_SNC off for ms milliseconds, with the
@@ -324,6 +327,17 @@ typedef void (*snc_handler_t)(uint16_t type, const void *payload,
 
 int da1470x_snc_register_handler(uint16_t type, snc_handler_t handler,
                                  void *arg);
+
+/* Have a function called, from the low priority work queue, every time
+ * the controller has been started: at boot, after SNCIOC_START, after a
+ * fault has been recovered from.  A freshly started controller has
+ * forgotten everything it was told, so whoever configured it says it
+ * again here.
+ */
+
+typedef void (*snc_start_t)(void *arg);
+
+int da1470x_snc_register_start(snc_start_t callback, void *arg);
 
 #ifdef __cplusplus
 }

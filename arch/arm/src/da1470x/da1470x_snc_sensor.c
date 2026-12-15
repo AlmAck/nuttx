@@ -113,8 +113,6 @@ struct snc_sensor_s
   uint32_t next_seq;                /* Sequence number expected next */
   uint64_t last_count;              /* Time base of the last sample pushed */
 
-  struct sensor_accel events[SNC_SENSOR_ACCEL_MAX];
-
   /* Reported through SNCIOC_STATUS */
 
   uint32_t batches;
@@ -123,6 +121,7 @@ struct snc_sensor_s
   uint32_t resync;
   uint32_t gaps;
   uint32_t clamped;
+  uint32_t invalid;
 };
 
 /****************************************************************************
@@ -154,6 +153,10 @@ static struct snc_sensor_s g_snc_accel =
   .lock        = NXMUTEX_INITIALIZER,
   .interval_us = SNC_SENSOR_DEFAULT_US,
 };
+
+/* One batch on its way to the subscribers.  Only the handler uses it. */
+
+static struct sensor_accel g_snc_accel_events[SNC_SENSOR_ACCEL_MAX];
 
 /****************************************************************************
  * Private Functions
@@ -332,6 +335,7 @@ static void snc_sensor_handler(uint16_t type, FAR const void *payload,
 
   if (len < sizeof(hdr))
     {
+      priv->invalid++;
       return;
     }
 
@@ -339,10 +343,17 @@ static void snc_sensor_handler(uint16_t type, FAR const void *payload,
 
   memcpy(&hdr, data, sizeof(hdr));
 
-  if (hdr.job != SNC_SENSOR_JOB_SYNTH || hdr.n == 0 ||
-      hdr.n > SNC_SENSOR_ACCEL_MAX ||
+  if (hdr.job != SNC_SENSOR_JOB_SYNTH)
+    {
+      return;
+    }
+
+  /* A period of nothing would give every sample the same moment */
+
+  if (hdr.n == 0 || hdr.n > SNC_SENSOR_ACCEL_MAX || hdr.dt == 0 ||
       len < sizeof(hdr) + hdr.n * sizeof(s))
     {
+      priv->invalid++;
       return;
     }
 
@@ -401,7 +412,7 @@ static void snc_sensor_handler(uint16_t type, FAR const void *payload,
 
   for (i = 0; i < hdr.n; i++)
     {
-      FAR struct sensor_accel *ev = &priv->events[i];
+      FAR struct sensor_accel *ev = &g_snc_accel_events[i];
 
       memcpy(&s, data + sizeof(hdr) + i * sizeof(s), sizeof(s));
 
@@ -418,8 +429,31 @@ static void snc_sensor_handler(uint16_t type, FAR const void *payload,
   priv->batches++;
   priv->samples   += hdr.n;
 
-  priv->lower.push_event(priv->lower.priv, priv->events,
+  priv->lower.push_event(priv->lower.priv, g_snc_accel_events,
                          hdr.n * sizeof(struct sensor_accel));
+}
+
+/****************************************************************************
+ * Name: snc_sensor_started
+ *
+ * Description:
+ *   The controller has been started, perhaps again.  It has forgotten the
+ *   job, so tell it once more if the device is in use.
+ *
+ ****************************************************************************/
+
+static void snc_sensor_started(FAR void *arg)
+{
+  FAR struct snc_sensor_s *priv = arg;
+
+  nxmutex_lock(&priv->lock);
+
+  if (priv->active)
+    {
+      snc_sensor_send(priv);
+    }
+
+  nxmutex_unlock(&priv->lock);
 }
 
 /****************************************************************************
@@ -439,17 +473,25 @@ int da1470x_snc_sensor_initialize(int devno)
   priv->lower.nbuffer = CONFIG_DA1470X_SNC_SENSOR_NBUFFER;
   priv->lower.ops     = &g_snc_sensor_ops;
 
-  ret = da1470x_snc_register_handler(SNC_SENSOR_BATCH, snc_sensor_handler,
-                                     priv);
+  /* The device first: a batch must never find nobody to push to */
+
+  ret = sensor_register(&priv->lower, devno);
   if (ret < 0)
     {
       return ret;
     }
 
-  ret = sensor_register(&priv->lower, devno);
+  ret = da1470x_snc_register_handler(SNC_SENSOR_BATCH, snc_sensor_handler,
+                                     priv);
+  if (ret >= 0)
+    {
+      ret = da1470x_snc_register_start(snc_sensor_started, priv);
+    }
+
   if (ret < 0)
     {
       da1470x_snc_register_handler(SNC_SENSOR_BATCH, NULL, NULL);
+      sensor_unregister(&priv->lower, devno);
     }
 
   return ret;
@@ -469,6 +511,7 @@ void da1470x_snc_sensor_getstatus(FAR struct snc_status_s *status)
   status->sensor_resync  = priv->resync;
   status->sensor_gaps    = priv->gaps;
   status->sensor_clamped = priv->clamped;
+  status->sensor_invalid = priv->invalid;
 }
 
 #endif /* CONFIG_DA1470X_SNC_SENSOR */

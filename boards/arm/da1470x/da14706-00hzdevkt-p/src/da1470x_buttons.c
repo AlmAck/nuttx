@@ -33,9 +33,12 @@
 #include <nuttx/config.h>
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <errno.h>
+#include <debug.h>
 
 #include <nuttx/board.h>
+#include <nuttx/wqueue.h>
 #include <arch/board/board.h>
 
 #include "da1470x_gpio.h"
@@ -60,7 +63,8 @@ static const da1470x_pinset_t g_buttons[NUM_BUTTONS] =
 #if defined(CONFIG_ARCH_IRQBUTTONS) && defined(CONFIG_DA1470X_SNC_INPUT)
 static xcpt_t g_btn_handler[NUM_BUTTONS];
 static void  *g_btn_arg[NUM_BUTTONS];
-static bool   g_btn_watched;
+static bool   g_btn_watched;   /* A handler has been attached */
+static struct work_s g_btn_work;
 #endif
 
 /****************************************************************************
@@ -109,9 +113,15 @@ static void btn_snc_event(uint16_t type, const void *payload, uint16_t len,
  *   Have the controller watch every button pin, whatever handlers are
  *   attached: it costs the M33 nothing until something changes.
  *
+ *   Runs on the low priority work queue, and only there.  The message to
+ *   the controller takes a lock, and board_button_irq() is called by the
+ *   upper half with interrupts masked, where nothing may wait.  It is
+ *   also what the controller's driver calls when the controller has been
+ *   started again and has forgotten what it was watching.
+ *
  ****************************************************************************/
 
-static int btn_snc_watch(void)
+static void btn_snc_watch(void *arg)
 {
   struct snc_input_config_s cfg;
   uint32_t pins[SNC_INPUT_NPORTS] =
@@ -122,10 +132,9 @@ static int btn_snc_watch(void)
   int ret;
   int i;
 
-  ret = da1470x_snc_register_handler(SNC_INPUT_EVENT, btn_snc_event, NULL);
-  if (ret < 0)
+  if (!g_btn_watched)
     {
-      return ret;
+      return;
     }
 
   for (i = 0; i < NUM_BUTTONS; i++)
@@ -149,11 +158,10 @@ static int btn_snc_watch(void)
       ret = da1470x_snc_send(SNC_INPUT_CONFIG, &cfg, sizeof(cfg));
       if (ret < 0)
         {
-          return ret;
+          ierr("ERROR: the controller is not watching port %d: %d\n",
+               i, ret);
         }
     }
-
-  return OK;
 }
 #endif
 
@@ -173,6 +181,15 @@ uint32_t board_button_initialize(void)
     {
       da1470x_gpio_config(g_buttons[i]);
     }
+
+#if defined(CONFIG_ARCH_IRQBUTTONS) && defined(CONFIG_DA1470X_SNC_INPUT)
+  /* Here and not in board_button_irq(): both take a lock.  Nothing is
+   * watched until a handler is attached.
+   */
+
+  da1470x_snc_register_handler(SNC_INPUT_EVENT, btn_snc_event, NULL);
+  da1470x_snc_register_start(btn_snc_watch, NULL);
+#endif
 
   return NUM_BUTTONS;
 }
@@ -235,14 +252,12 @@ int board_button_irq(int id, xcpt_t irqhandler, void *arg)
 
   if (irqhandler != NULL && !g_btn_watched)
     {
-      int ret = btn_snc_watch();
-
-      if (ret < 0)
-        {
-          return ret;
-        }
+      /* The upper half calls this with interrupts masked, so the
+       * controller is told from the work queue.
+       */
 
       g_btn_watched = true;
+      work_queue(LPWORK, &g_btn_work, btn_snc_watch, NULL, 0);
     }
 #else
   UNUSED(irqhandler);

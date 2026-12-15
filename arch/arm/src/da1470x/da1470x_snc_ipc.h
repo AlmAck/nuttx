@@ -184,6 +184,32 @@ static inline int snc_ring_put(struct snc_ring_s *r, uint16_t type,
   return 0;
 }
 
+/* Whether the next message, if there is one, can be what its header says:
+ * no longer than a message may be, and all of it in the ring.  A producer
+ * that has gone wrong can leave a header that is neither, and taking it
+ * would put the consumer out of step with every message after it.
+ */
+
+static inline int snc_ring_sane(const struct snc_ring_s *r)
+{
+  struct snc_msg_hdr_s hdr;
+  uint32_t used = snc_ring_used(r);
+
+  if (used > SNC_RING_SIZE)
+    {
+      return 0;
+    }
+
+  if (used < sizeof(hdr))
+    {
+      return used == 0;
+    }
+
+  snc_ipc_barrier();
+  snc_ring_copyout(r, r->tail, &hdr, sizeof(hdr));
+  return hdr.len <= SNC_MSG_MAX_PAYLOAD && used >= sizeof(hdr) + hdr.len;
+}
+
 /* Look at the next message without taking it.  Returns its payload length,
  * with the type in *type, or -1 when the ring is empty.
  */

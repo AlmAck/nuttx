@@ -88,6 +88,7 @@
 
 #define SNC_BOOT_TIMEOUT_MS     100
 #define SNC_NHANDLERS           8
+#define SNC_NSTARTS             4
 #define SNC_NPOLLWAITERS        2
 #define SNC_RXQ_LEN             CONFIG_DA1470X_SNC_RXQUEUE
 
@@ -104,6 +105,12 @@ struct snc_handler_s
   void          *arg;
 };
 
+struct snc_start_s
+{
+  snc_start_t    callback;
+  void          *arg;
+};
+
 struct snc_dev_s
 {
   mutex_t              lock;
@@ -112,12 +119,14 @@ struct snc_dev_s
   struct work_s        work;        /* Drains the event ring */
   bool                 running;
   bool                 fault_reported;
+  bool                 started;     /* Start callbacks are owed a call */
   uint32_t             dropped_to_snc;
+  uint32_t             ring_resets;
   bool                 rx_blocked;  /* Queue full, events left in RAM8 */
   uint8_t              rxhead;
   uint8_t              rxcount;
-  struct snc_msg_s     rxq[SNC_RXQ_LEN];
   struct snc_handler_s handlers[SNC_NHANDLERS];
+  struct snc_start_s   starts[SNC_NSTARTS];
   FAR struct pollfd   *fds[SNC_NPOLLWAITERS];
 };
 
@@ -150,6 +159,13 @@ static struct snc_dev_s g_snc =
   .lock  = NXMUTEX_INITIALIZER,
   .rxsem = SEM_INITIALIZER(0),
 };
+
+/* Messages waiting for a reader of the device.  Apart from the state
+ * above, which has initial values and so a copy in flash, this is most of
+ * what the driver holds, and it needs none.
+ */
+
+static struct snc_msg_s g_snc_rxq[SNC_RXQ_LEN];
 
 static const struct file_operations g_snc_fops =
 {
@@ -239,9 +255,52 @@ static void snc_worker(FAR void *arg)
             g_shared->fault_pc, g_shared->fault_lr);
     }
 
+  /* A controller that has just been started knows nothing of what it was
+   * told before.  Let those who told it say it again.
+   */
+
+  nxmutex_lock(&priv->lock);
+
+  if (priv->started)
+    {
+      struct snc_start_s starts[SNC_NSTARTS];
+      int i;
+
+      priv->started = false;
+      memcpy(starts, priv->starts, sizeof(starts));
+      nxmutex_unlock(&priv->lock);
+
+      for (i = 0; i < SNC_NSTARTS; i++)
+        {
+          if (starts[i].callback != NULL)
+            {
+              starts[i].callback(starts[i].arg);
+            }
+        }
+    }
+  else
+    {
+      nxmutex_unlock(&priv->lock);
+    }
+
   for (; ; )
     {
       nxmutex_lock(&priv->lock);
+
+      /* The ring is written by another processor, which may have gone
+       * wrong.  A header that cannot be true would put this side out of
+       * step for good, so throw away what is there and start level.
+       */
+
+      if (!snc_ring_sane(&g_shared->to_m33))
+        {
+          g_shared->to_m33.tail = g_shared->to_m33.head;
+          priv->ring_resets++;
+          nxmutex_unlock(&priv->lock);
+          snerr("SNC event ring out of step, emptied\n");
+          consumed = true;
+          break;
+        }
 
       if (snc_ring_peek(&g_shared->to_m33, &msg.type) < 0)
         {
@@ -266,7 +325,7 @@ static void snc_worker(FAR void *arg)
         {
           int slot = (priv->rxhead + priv->rxcount) % SNC_RXQ_LEN;
 
-          memcpy(&priv->rxq[slot], &msg, sizeof(msg));
+          memcpy(&g_snc_rxq[slot], &msg, sizeof(msg));
           priv->rxcount++;
           snc_notify(priv);
         }
@@ -359,7 +418,7 @@ static ssize_t snc_read(FAR struct file *filep, FAR char *buffer,
 
   /* One message per read; a short buffer truncates its payload */
 
-  msg = &priv->rxq[priv->rxhead];
+  msg = &g_snc_rxq[priv->rxhead];
   n = sizeof(struct snc_msg_hdr_s) + msg->len;
   if (n > buflen)
     {
@@ -621,6 +680,7 @@ int da1470x_snc_start(void)
     }
 
   priv->running = true;
+  priv->started = true;
   nxmutex_unlock(&priv->lock);
 
   sninfo("SNC running, %" PRIu32 " byte image, ready in %d ms\n",
@@ -683,6 +743,8 @@ void da1470x_snc_getstatus(FAR struct snc_status_s *status)
   status->sensor_resync  = 0;
   status->sensor_gaps    = 0;
   status->sensor_clamped = 0;
+  status->sensor_invalid = 0;
+  status->ring_resets    = priv->ring_resets;
 
 #ifdef CONFIG_DA1470X_SNC_SENSOR
   da1470x_snc_sensor_getstatus(status);
@@ -901,6 +963,39 @@ int da1470x_snc_register_handler(uint16_t type, snc_handler_t handler,
       priv->handlers[i].type    = type;
       priv->handlers[i].handler = handler;
       priv->handlers[i].arg     = arg;
+    }
+
+  nxmutex_unlock(&priv->lock);
+  return ret;
+}
+
+/****************************************************************************
+ * Name: da1470x_snc_register_start
+ ****************************************************************************/
+
+int da1470x_snc_register_start(snc_start_t callback, FAR void *arg)
+{
+  FAR struct snc_dev_s *priv = &g_snc;
+  int ret;
+  int i;
+
+  ret = nxmutex_lock(&priv->lock);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  ret = -ENOMEM;
+
+  for (i = 0; i < SNC_NSTARTS; i++)
+    {
+      if (priv->starts[i].callback == NULL)
+        {
+          priv->starts[i].callback = callback;
+          priv->starts[i].arg      = arg;
+          ret = OK;
+          break;
+        }
     }
 
   nxmutex_unlock(&priv->lock);

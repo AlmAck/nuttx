@@ -99,6 +99,17 @@ in the ring, the controller sees its ring fill and holds back, and the
 M33 rings ``SYS2SNC`` whenever it has made room.  Only a firmware that sends
 events faster than they are read loses them, and counts the loss.
 
+The other processor is not trusted to be well.  Before the M33 takes a
+message it checks that the header can be true: no longer than a message
+may be, and all of it in the ring.  If not, it empties the ring and counts
+it (``ring_resets``) instead of going out of step for good.
+
+A controller that is started again -- ``SNCIOC_START``, or after a fault
+-- has forgotten what it was told.  ``da1470x_snc_register_start()``
+registers a function that is called, from the low priority work queue,
+after every start; the buttons and the sensor device use it to send their
+configuration again.
+
 Message types ``0x0000``-``0x00ff`` belong to the framework (``PING``,
 ``PONG``, ``LOG``); ``0x0100`` and up to the application.
 
@@ -244,6 +255,8 @@ pushed with its own time stamp, and the M33 is woken once per batch.
   not made up; a reader sees the hole as a jump in time.
 * A batch that restarts the timing is delivered and counted
   (``sensor_resync``).
+* A batch that makes no sense -- no samples, more than fit, a period of
+  zero -- is dropped and counted (``sensor_invalid``).
 * Time never runs backwards within the topic: a batch that would start at
   or before the last sample pushed is moved to one period after it, and
   counted (``sensor_clamped``).
