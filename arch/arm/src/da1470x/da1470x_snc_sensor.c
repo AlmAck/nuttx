@@ -33,7 +33,7 @@
  * clock runs on.  They are resolved against that clock here, when the
  * batch is handled, and converted by the same function the clock uses
  * (<arch/chip/snc_timebase.h>), so a sample's time stamp is a reading of
- * CLOCK_MONOTONIC as it stood when the sample was taken.
+ * the system time (CLOCK_BOOTTIME) as it stood when the sample was taken.
  *
  * What is done when things are not as they should be:
  *
@@ -163,23 +163,6 @@ static struct sensor_accel g_snc_accel_events[SNC_SENSOR_ACCEL_MAX];
  ****************************************************************************/
 
 /****************************************************************************
- * Name: snc_sensor_real_us
- *
- * Description:
- *   The period the controller will really sample at for a requested one:
- *   a whole number of its clock ticks, expressed in time the way the
- *   clock expresses it.  100 Hz comes back as 10009 us, which is 99.9 Hz.
- *
- ****************************************************************************/
-
-static uint32_t snc_sensor_real_us(uint32_t interval_us)
-{
-  uint32_t hz = da1470x_tickless_freq();
-
-  return (uint32_t)snc_tb_count2us(snc_sensor_period(interval_us, hz), hz);
-}
-
-/****************************************************************************
  * Name: snc_sensor_send
  *
  * Description:
@@ -239,8 +222,18 @@ static int snc_sensor_activate(FAR struct sensor_lowerhalf_s *lower,
  * Name: snc_sensor_set_interval
  *
  * Description:
- *   Take the requested period and hand back the one the controller will
- *   really run at, so that whoever asked can see the true rate.
+ *   Take the requested period.  The controller will sample at the nearest
+ *   whole number of its clock ticks, snc_sensor_period(), which is not
+ *   quite what was asked for: 100 Hz becomes 99.9 Hz.
+ *
+ *   That period is deliberately not handed back.  The upper half takes
+ *   what comes back here as the spacing of the samples and thins them for
+ *   each subscriber by comparing it with the interval the subscriber
+ *   asked for.  Handed a longer period it refuses the request; handed a
+ *   shorter one it drops a sample every time the difference adds up to
+ *   one, which on the kit was one in about 190.  Left with the period it
+ *   asked for, it passes every sample on.  The true rate is in the time
+ *   stamps.
  *
  ****************************************************************************/
 
@@ -259,7 +252,6 @@ static int snc_sensor_set_interval(FAR struct sensor_lowerhalf_s *lower,
   nxmutex_lock(&priv->lock);
 
   priv->interval_us = *period_us;
-  *period_us = snc_sensor_real_us(priv->interval_us);
 
   if (priv->active)
     {
@@ -285,14 +277,12 @@ static int snc_sensor_batch(FAR struct sensor_lowerhalf_s *lower,
                             FAR uint32_t *latency_us)
 {
   FAR struct snc_sensor_s *priv = (FAR struct snc_sensor_s *)lower;
-  uint32_t real;
   uint32_t n;
   int ret = OK;
 
   nxmutex_lock(&priv->lock);
 
-  real = snc_sensor_real_us(priv->interval_us);
-  n    = *latency_us / priv->interval_us;
+  n = *latency_us / priv->interval_us;
 
   if (n > SNC_SENSOR_ACCEL_MAX)
     {
@@ -300,7 +290,7 @@ static int snc_sensor_batch(FAR struct sensor_lowerhalf_s *lower,
     }
 
   priv->latency_us = n * priv->interval_us;
-  *latency_us = n > 1 ? n * real : 0;
+  *latency_us = n > 1 ? priv->latency_us : 0;
 
   if (priv->active)
     {

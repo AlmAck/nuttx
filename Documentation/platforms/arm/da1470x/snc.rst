@@ -181,8 +181,8 @@ latest one, not after now, whose low 24 bits match.
 ``<arch/chip/snc_timebase.h>`` holds the resolution and the conversion of
 a count to time.  It needs only ``<stdint.h>``, so it can be tested on a
 host, and the tickless driver converts through the same function, so a
-stamp is a reading of ``CLOCK_MONOTONIC`` and cannot round differently
-from one.
+stamp is a reading of the system time (``CLOCK_BOOTTIME`` to user code)
+and cannot round differently from one.
 
 * The counter wraps every 512 s at 32768 Hz.  A stamp has to be resolved
   within half of that; one that looks older is refused, not guessed.
@@ -247,7 +247,14 @@ real accelerometer.  Activating the device, its interval and its batch
 latency become the configuration message; every sample of a batch is
 pushed with its own time stamp, and the M33 is woken once per batch.
 
-* The interval handed back is the one really used: 10009 us for 100 Hz.
+* The interval a subscriber asks for is not corrected to the one really
+  used.  The sensor upper half thins the samples for each subscriber by
+  comparing the two, and on the kit dropped one in about 190 when they
+  differed by half a percent.  The true rate is in the time stamps.
+* The time stamps are on the clock every NuttX sensor uses,
+  ``clock_systime_timespec()``, which user code reads as
+  ``CLOCK_BOOTTIME``.  ``CLOCK_MONOTONIC`` is the scheduler's tick count in
+  this NuttX and lags it under tickless.
 * A batch holds at most 39 samples, and the device buffers
   ``CONFIG_DA1470X_SNC_SENSOR_NBUFFER`` of them, 48 by default.
 * A batch too old to resolve is dropped and counted (``sensor_stale``).

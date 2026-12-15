@@ -38,7 +38,8 @@
  *
  * The count is turned into time with the same function, and the same
  * rate, that produce the M33's own clock, so a stamp and a reading of
- * CLOCK_MONOTONIC are directly comparable and cannot round differently.
+ * the system time (clock_systime_timespec(), CLOCK_BOOTTIME to user code)
+ * are directly comparable and cannot round differently.
  * If the low power clock is an RC oscillator, both are off by the same
  * amount.
  *
