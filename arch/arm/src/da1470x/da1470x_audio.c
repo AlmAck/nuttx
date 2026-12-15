@@ -48,11 +48,15 @@
 #include <debug.h>
 
 #include <nuttx/arch.h>
+#include <nuttx/clock.h>
+#include <nuttx/irq.h>
 #include <nuttx/kmalloc.h>
 #include <nuttx/mutex.h>
 #include <nuttx/queue.h>
 #include <nuttx/wqueue.h>
 #include <nuttx/audio/audio.h>
+
+#include <arch/chip/audio.h>
 
 #include "arm_internal.h"
 #include "da1470x_audio.h"
@@ -107,6 +111,13 @@
 
 #define AUDIO_LANE_OFFSET(b)   ((b) == 16 ? 2 : 0)
 
+/* A buffer started this long after the one before it ended has lost
+ * samples: four of them at sixteen thousand a second, which is more than
+ * the interrupt that chains two buffers takes.
+ */
+
+#define AUDIO_LATE_US          250
+
 /****************************************************************************
  * Private Types
  ****************************************************************************/
@@ -120,13 +131,21 @@ struct da1470x_audio_dev_s
   DMA_HANDLE dma;                    /* Channel moving the samples */
   uint8_t    dmachan;                /* Its number, for the pair select */
 
-  mutex_t    lock;                   /* Guards the queue and the state */
+  mutex_t    lock;                   /* Guards the state */
+
+  /* The interrupt that ends one buffer starts the next, so these three
+   * are shared with it and are only touched with interrupts masked.
+   */
+
   struct dq_queue_s pending;         /* Buffers waiting for the hardware */
   struct ap_buffer_s *active;        /* Buffer the DMA is working on */
+  struct dq_queue_s doneq;           /* Buffers waiting to be handed back */
 
   struct work_s work;                /* Hands finished buffers back */
-  struct ap_buffer_s *done;          /* Buffer waiting to be handed back */
-  int        result;                 /* How its transfer ended */
+  uint64_t   t_end;                  /* When the last buffer ended, us */
+  bool       have_end;               /* One has, since the start */
+
+  struct da1470x_audio_flow_s flow;  /* Losses seen since the start */
 
   bool       reserved;               /* Someone holds the device */
   bool       running;                /* Samples are moving */
@@ -167,6 +186,8 @@ static int  audio_ioctl(struct audio_lowerhalf_s *dev, int cmd,
                         unsigned long arg);
 static int  audio_dma_next(struct da1470x_audio_dev_s *priv);
 static void audio_worker(void *arg);
+static void audio_dma_callback(DMA_HANDLE handle, void *arg, int result);
+static uint64_t audio_now(void);
 
 /****************************************************************************
  * Private Data
@@ -839,26 +860,15 @@ static int audio_dma_alloc(struct da1470x_audio_dev_s *priv)
 }
 
 /****************************************************************************
- * Name: audio_dma_callback
- *
- * Description:
- *   End of one buffer.  The work is handed to a worker: the upper half
- *   may take locks, which must not happen in an interrupt.
- *
+ * Name: audio_now
  ****************************************************************************/
 
-static void audio_dma_callback(DMA_HANDLE handle, void *arg, int result)
+static uint64_t audio_now(void)
 {
-  struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)arg;
+  struct timespec ts;
 
-  priv->done   = priv->active;
-  priv->active = NULL;
-  priv->result = result;
-
-  if (priv->done != NULL)
-    {
-      work_queue(LPWORK, &priv->work, audio_worker, priv, 0);
-    }
+  clock_systime_timespec(&ts);
+  return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
 /****************************************************************************
@@ -866,7 +876,8 @@ static void audio_dma_callback(DMA_HANDLE handle, void *arg, int result)
  *
  * Description:
  *   Point the DMA at the buffer at the head of the queue and start it.
- *   Called with the lock held.
+ *   Called with interrupts masked, from a task or from the interrupt
+ *   that ended the buffer before.
  *
  ****************************************************************************/
 
@@ -876,7 +887,9 @@ static int audio_dma_next(struct da1470x_audio_dev_s *priv)
   struct da1470x_dma_config_s dmacfg;
   struct ap_buffer_s *apb;
   uintptr_t datareg;
+  uint64_t now;
   uint32_t bytes;
+  int ret;
 
   if (priv->active != NULL || !priv->running || priv->paused)
     {
@@ -926,14 +939,86 @@ static int audio_dma_next(struct da1470x_audio_dev_s *priv)
   priv->active = apb;
 
   da1470x_dma_setup(priv->dma, &dmacfg, audio_dma_callback, priv);
-  return da1470x_dma_start(priv->dma);
+  ret = da1470x_dma_start(priv->dma);
+
+  /* How long was nothing being moved?  From the interrupt it is the time
+   * the interrupt took, which the converter's FIFO covers.  When the
+   * application had not given a buffer back in time it is however long
+   * that took, and the samples of that time are gone.
+   */
+
+  now = audio_now();
+  priv->flow.buffers++;
+
+  if (priv->have_end)
+    {
+      uint32_t gap = (uint32_t)(now - priv->t_end);
+
+      if (gap > priv->flow.max_us)
+        {
+          priv->flow.max_us = gap;
+        }
+
+      if (gap > AUDIO_LATE_US)
+        {
+          priv->flow.late++;
+          priv->flow.lost_us += gap;
+          priv->flow.last     = priv->flow.buffers;
+          priv->flow.last_us  = gap;
+        }
+    }
+
+  return ret;
+}
+
+/****************************************************************************
+ * Name: audio_dma_callback
+ *
+ * Description:
+ *   End of one buffer, in the DMA's interrupt.  The next one is started
+ *   here and now.  It used to be started by the worker below, after the
+ *   finished buffer had been handed back, and nothing was captured in
+ *   between: on the kit a task that kept the processor busy stretched
+ *   that to 170 ms out of every 200.  Handing the buffer back is all
+ *   that is left to the worker, because the upper half takes locks.
+ *
+ ****************************************************************************/
+
+static void audio_dma_callback(DMA_HANDLE handle, void *arg, int result)
+{
+  struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)arg;
+  struct ap_buffer_s *apb = priv->active;
+
+  priv->active = NULL;
+
+  if (apb == NULL)
+    {
+      return;
+    }
+
+  if (priv->cfg->direction == DA1470X_AUDIO_CAPTURE)
+    {
+      apb->nbytes = result < 0 ? 0 : apb->nmaxbytes;
+    }
+
+  dq_addlast(&apb->dq_entry, &priv->doneq);
+
+  priv->t_end    = audio_now();
+  priv->have_end = true;
+
+  audio_dma_next(priv);
+
+  if (work_available(&priv->work))
+    {
+      work_queue(LPWORK, &priv->work, audio_worker, priv, 0);
+    }
 }
 
 /****************************************************************************
  * Name: audio_worker
  *
  * Description:
- *   Give one finished buffer back to the upper half and start the next.
+ *   Give the finished buffers back to the upper half.
  *
  ****************************************************************************/
 
@@ -941,25 +1026,20 @@ static void audio_worker(void *arg)
 {
   struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)arg;
   struct ap_buffer_s *apb;
-  int result;
+  irqstate_t flags;
 
-  nxmutex_lock(&priv->lock);
-
-  apb        = priv->done;
-  result     = priv->result;
-  priv->done = NULL;
-
-  if (apb != NULL && priv->cfg->direction == DA1470X_AUDIO_CAPTURE)
+  for (; ; )
     {
-      apb->nbytes = result < 0 ? 0 : apb->nmaxbytes;
-    }
+      flags = enter_critical_section();
+      apb = (struct ap_buffer_s *)dq_remfirst(&priv->doneq);
+      leave_critical_section(flags);
 
-  audio_dma_next(priv);
-  nxmutex_unlock(&priv->lock);
+      if (apb == NULL)
+        {
+          break;
+        }
 
-  if (apb != NULL)
-    {
-      priv->dev.upper(priv->dev.priv, AUDIO_CALLBACK_DEQUEUE, apb, result);
+      priv->dev.upper(priv->dev.priv, AUDIO_CALLBACK_DEQUEUE, apb, OK);
     }
 }
 
@@ -1089,12 +1169,18 @@ static int audio_shutdown(struct audio_lowerhalf_s *dev)
 
   if (priv->running)
     {
+      irqstate_t flags = enter_critical_section();
+
       da1470x_dma_stop(priv->dma);
-      audio_src_disable(priv);
-      work_cancel(LPWORK, &priv->work);
-      priv->done    = NULL;
       priv->active  = NULL;
       priv->running = false;
+      dq_init(&priv->doneq);
+      dq_init(&priv->pending);
+
+      leave_critical_section(flags);
+
+      audio_src_disable(priv);
+      work_cancel(LPWORK, &priv->work);
     }
 
   nxmutex_unlock(&priv->lock);
@@ -1118,6 +1204,7 @@ static int audio_start(struct audio_lowerhalf_s *dev)
 {
   struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)dev;
   const struct da1470x_audio_config_s *cfg = priv->cfg;
+  irqstate_t flags;
   uint32_t regval;
   int ret;
 
@@ -1175,10 +1262,15 @@ static int audio_start(struct audio_lowerhalf_s *dev)
       modifyreg32(DA1470X_PCM1_CTRL, 0, PCM_CTRL_PCM_EN);
     }
 
-  priv->running = true;
-  priv->paused  = false;
+  priv->running  = true;
+  priv->paused   = false;
+  priv->have_end = false;
+  memset(&priv->flow, 0, sizeof(priv->flow));
 
+  flags = enter_critical_section();
   ret = audio_dma_next(priv);
+  leave_critical_section(flags);
+
   if (ret >= 0)
     {
       ret = audio_src_enable(priv);
@@ -1204,20 +1296,40 @@ static int audio_stop(struct audio_lowerhalf_s *dev)
 #endif
 {
   struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)dev;
+  struct dq_queue_s back;
   struct ap_buffer_s *apb;
+  irqstate_t flags;
 
+  dq_init(&back);
   nxmutex_lock(&priv->lock);
 
-  da1470x_dma_stop(priv->dma);
-  audio_src_disable(priv);
-
-  /* A buffer may be sitting with the worker, waiting to be handed back.
-   * Drop it here: once this returns the caller is free to release the
-   * buffers, and the worker must not reach them afterwards.
+  /* Stop the transfers first, and with them the interrupt that would
+   * start another.  The buffer the DMA was filling is given up, as it
+   * always was; the others are collected to be handed back.
    */
 
+  flags = enter_critical_section();
+
+  da1470x_dma_stop(priv->dma);
+
+  priv->running = false;
+  priv->paused  = false;
+  priv->active  = NULL;
+
+  while ((apb = (struct ap_buffer_s *)dq_remfirst(&priv->doneq)) != NULL)
+    {
+      dq_addlast(&apb->dq_entry, &back);
+    }
+
+  while ((apb = (struct ap_buffer_s *)dq_remfirst(&priv->pending)) != NULL)
+    {
+      dq_addlast(&apb->dq_entry, &back);
+    }
+
+  leave_critical_section(flags);
+
   work_cancel(LPWORK, &priv->work);
-  priv->done = NULL;
+  audio_src_disable(priv);
 
   if (priv->cfg->iface == DA1470X_AUDIO_IF_PCM)
     {
@@ -1228,20 +1340,14 @@ static int audio_stop(struct audio_lowerhalf_s *dev)
       audio_adc_enable(priv, false);
     }
 
-  priv->running = false;
-  priv->paused  = false;
-  priv->active  = NULL;
-
-  /* Give every queued buffer back so the upper half is not left waiting */
-
-  while ((apb = (struct ap_buffer_s *)dq_remfirst(&priv->pending)) != NULL)
-    {
-      nxmutex_unlock(&priv->lock);
-      priv->dev.upper(priv->dev.priv, AUDIO_CALLBACK_DEQUEUE, apb, OK);
-      nxmutex_lock(&priv->lock);
-    }
-
   nxmutex_unlock(&priv->lock);
+
+  /* Give every buffer back so the upper half is not left waiting */
+
+  while ((apb = (struct ap_buffer_s *)dq_remfirst(&back)) != NULL)
+    {
+      priv->dev.upper(priv->dev.priv, AUDIO_CALLBACK_DEQUEUE, apb, OK);
+    }
 
   priv->dev.upper(priv->dev.priv, AUDIO_CALLBACK_COMPLETE, NULL, OK);
   return OK;
@@ -1263,9 +1369,23 @@ static int audio_pause(struct audio_lowerhalf_s *dev)
 
   if (priv->running && !priv->paused)
     {
+      irqstate_t flags = enter_critical_section();
+
       da1470x_dma_stop(priv->dma);
-      audio_src_disable(priv);
       priv->paused = true;
+
+      /* The buffer that was under way goes back to the head of the
+       * queue, to be filled from its start when the path resumes.
+       */
+
+      if (priv->active != NULL)
+        {
+          dq_addfirst(&priv->active->dq_entry, &priv->pending);
+          priv->active = NULL;
+        }
+
+      leave_critical_section(flags);
+      audio_src_disable(priv);
     }
 
   nxmutex_unlock(&priv->lock);
@@ -1289,10 +1409,13 @@ static int audio_resume(struct audio_lowerhalf_s *dev)
 
   if (priv->running && priv->paused)
     {
-      priv->paused = false;
-      priv->active = NULL;
+      irqstate_t flags = enter_critical_section();
 
+      priv->paused   = false;
+      priv->have_end = false;
       ret = audio_dma_next(priv);
+      leave_critical_section(flags);
+
       if (ret >= 0)
         {
           ret = audio_src_enable(priv);
@@ -1311,12 +1434,13 @@ static int audio_enqueue(struct audio_lowerhalf_s *dev,
                          struct ap_buffer_s *apb)
 {
   struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)dev;
+  irqstate_t flags;
   int ret;
 
-  nxmutex_lock(&priv->lock);
+  flags = enter_critical_section();
   dq_addlast(&apb->dq_entry, &priv->pending);
   ret = audio_dma_next(priv);
-  nxmutex_unlock(&priv->lock);
+  leave_critical_section(flags);
 
   return ret;
 }
@@ -1329,8 +1453,7 @@ static int audio_cancel(struct audio_lowerhalf_s *dev,
                         struct ap_buffer_s *apb)
 {
   struct da1470x_audio_dev_s *priv = (struct da1470x_audio_dev_s *)dev;
-
-  nxmutex_lock(&priv->lock);
+  irqstate_t flags = enter_critical_section();
 
   /* A buffer the hardware is already working on cannot be taken back */
 
@@ -1339,7 +1462,7 @@ static int audio_cancel(struct audio_lowerhalf_s *dev,
       dq_rem(&apb->dq_entry, &priv->pending);
     }
 
-  nxmutex_unlock(&priv->lock);
+  leave_critical_section(flags);
   return OK;
 }
 
@@ -1366,11 +1489,21 @@ static int audio_ioctl(struct audio_lowerhalf_s *dev, int cmd,
         info->nbuffers    = CONFIG_DA1470X_AUDIO_NBUFFERS;
         return OK;
 
+      case AUDIOIOC_DA1470X_GETFLOW:
+        if (arg == 0)
+          {
+            return -EINVAL;
+          }
+
+        nxmutex_lock(&priv->lock);
+        *(struct da1470x_audio_flow_s *)arg = priv->flow;
+        nxmutex_unlock(&priv->lock);
+        return OK;
+
       default:
         break;
     }
 
-  UNUSED(priv);
   return -ENOTTY;
 }
 
@@ -1516,6 +1649,7 @@ da1470x_audio_initialize(const struct da1470x_audio_config_s *config)
 
   nxmutex_init(&priv->lock);
   dq_init(&priv->pending);
+  dq_init(&priv->doneq);
 
   audinfo("Audio path on converter %u, %s, %" PRIu32 " Hz\n",
           config->srcid,

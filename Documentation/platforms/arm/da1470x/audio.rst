@@ -28,22 +28,19 @@ development kit with its analogue microphone.
 ================================================  ==========================
 Item                                              State
 ================================================  ==========================
-Capture, analogue microphone, 16 kHz 16 bit mono  Run: six buffers of 2048
-                                                  samples at the right rate;
-                                                  +12 dB of amplifier gain
-                                                  multiplies the level by
-                                                  four
+Capture, analogue microphone, 16 kHz 16 bit mono  Run
 Amplifier in differential mode, 30 dB             Run
-Detector: one detection per clap at 5 dB          Run, before the handler
-                                                  wrote the sleep bit (see
-                                                  below)
+Buffers of 1024 bytes, three of them              Run: 200 buffers, none
+                                                  late, longest gap 153 us
+Next buffer started from the DMA interrupt        Run, idle and under load
+``AUDIOIOC_DA1470X_GETFLOW``                      Run
+Detector's sleep bit written by the handler       Run: the register reads
+                                                  "listening" on entry
+Detector clocked from the crystal by default      Run
 Detector's wake-up entry appears and goes         Run, for mode changes made
                                                   from a task
-Detector's sleep bit written by the handler       Built, not run
 Wake-up entry released by the handler             Built, not run
-Detector clocked from the crystal by default      Built, not run
 ``nxrecorder`` accepting the device               Built, not run
-Buffers of 1024 bytes, three of them              Built, not run
 Pulse density (digital microphone) path           Written, never run
 Pulse code serial port, either direction          Written, never run
 Playback                                          Written, never run
@@ -91,25 +88,61 @@ is free to allocate fewer or smaller ones.
 Setting                     Heap        One buffer       State
 ==========================  ==========  ===============  ==================
 4096 bytes x 4 (default)    about 16 K  128 ms at 16 k   Run
-1024 bytes x 3 (``audio``)  about 3 K   32 ms            Built, not run
+1024 bytes x 3 (``audio``)  about 3 K   32 ms            Run
 512 bytes x 2               about 1 K   16 ms            Not built
 ==========================  ==========  ===============  ==================
 
-Samples lost between buffers
-----------------------------
+Between two buffers
+-------------------
 
-The DMA moves one buffer and stops.  The next transfer is started by a
-worker on the low priority queue after the finished buffer has been
-handed back, so there is a gap at every buffer boundary whose length is
-however long that worker takes to run.  The converter's small FIFO is the
-only thing that covers it.
+The DMA moves one buffer and stops.  The interrupt that ends it starts the
+next one from the queue, so with a buffer waiting nothing is lost: the gap
+measured on the kit is about 150 us, which the converter's FIFO covers.
 
-The driver clears the converter's overflow flag when a path starts and
-never looks at it again, so samples lost in that gap are lost silently.
-Until the flag is counted there is no way to say from the driver that a
-configuration captures without loss, and smaller buffers mean more
-boundaries.  This has to be settled before the small configurations can
-be called working.
+It was not always so.  The next transfer used to be started by a worker on
+the low priority queue, after the finished buffer had been handed back.
+On an idle system that was quick enough, but with a task keeping the
+processor busy at the same priority buffers of 32 ms arrived 200 ms apart:
+five sixths of the sound was lost, and nothing said so.
+
+What can still go wrong is the application.  If it does not give a buffer
+back before the ones in the queue are used up, nothing is captured until
+it does.  With three buffers of 32 ms that is 64 ms of grace, so whatever
+reads the microphone has to run at a priority that gets it the processor
+within that.
+
+``AUDIOIOC_DA1470X_GETFLOW`` (``<arch/chip/audio.h>``) reports it.  The
+driver times the gap before every buffer and returns how many buffers were
+started, how many more than 250 us late, the time lost in all, which
+buffer was the latest late one and by how much, and the longest gap seen.
+A reader that counts its buffers can tell which frame does not follow on
+from the one before.
+
+The converter's own overflow flags were tried first.  They stayed clear
+through the loss described above, so nothing relies on them.
+
+Starting a capture
+------------------
+
+The amplifier and the converter are off between captures.  Measured on the
+kit, with the capture started as soon as a detection had been read:
+
+* 0.37 ms from reading the detection to asking for the start;
+* 8.7 ms for the start itself, most of it the converter's regulator;
+* the first buffer of 32 ms handed over 33.4 ms after the start was asked
+  for.
+
+The samples are sound from the second millisecond on, but they ride on an
+offset that starts near 2300 counts and decays with a time constant of
+about 10 ms: under 100 counts after 28 ms, gone after 35.  A consumer that
+removes the offset itself can use the samples from the start; one that
+does not should skip the first 35 ms.
+
+The first capture after power-up is different: the input sits at about
+16000 counts for 100 to 200 ms before it comes down.  It happens once.
+A capture four seconds later, one minute later and four minutes later
+each showed only the short settling above, a little longer after the
+longer pause.  A dummy capture at boot gets it out of the way.
 
 The voice activity detector
 ===========================
@@ -141,13 +174,35 @@ in the datasheet asks, and the block stays asleep until the reader sets
 ``VAD_MODE_LISTENING`` again.  A sound that lasts would otherwise be
 reported for as long as it does.
 
-Whether the block also stops listening by itself is not established.
-Earlier versions of the driver wrote nothing in the handler and one
-detection per clap was measured with them, which suggests that it does;
-the datasheet's sequence suggests that it does not.  Reading
-``VAD_CTRL3`` on entry to the handler, before the write, would settle it
-and has not been done.  The measurement has not been repeated with the
-write in place.
+The block does not stop listening by itself.  Read on entry to the
+handler, before the write, ``VAD_CTRL3`` showed listening mode on every
+one of 21 detections on the kit.  Earlier versions of the driver wrote
+nothing there and only believed the block asleep.
+
+False detections
+----------------
+
+With the tuning the block resets to, a sound has only to last 32 clock
+cycles, about a millisecond, to count, and in a quiet room the detector
+fired about once every second or two at a sensitivity of 5 dB.  The
+minimum length is what governs it; a longer settling delay or the other
+clock made little difference.  Thirty seconds each, same sensitivity:
+
+==============================  =============  =======================
+Minimum event                   Quiet room     Claps every 5 s, speech
+==============================  =============  =======================
+32 cycles, 1 ms (reset value)   20 to 21       not measured
+64 cycles, 2 ms                 5              9
+128 cycles, 4 ms                6              not cleanly measured
+256 cycles, 8 ms                0              1: it misses claps
+==============================  =============  =======================
+
+These are single short windows in a room that was not controlled, enough
+to say that the reset value is unusable and that 8 ms is too long, not to
+choose between 2 and 4.  A table over sensitivity and the two tracking
+rates, and a false detection rate over ten minutes, need a repeatable
+sound source and have not been made.  Everything is set through
+``VADIOC_SETCONFIG``; ``vadtest`` takes the values on its command line.
 
 Clock
 -----
@@ -194,10 +249,8 @@ that exists, this is what is missing:
 * The detector's clock running in sleep, which the low power clock does.
 * The resume path acknowledging the detector's entry without losing the
   interrupt, the same care the buttons need.
-* The amplifier and the converter are off while listening; a capture
-  started after the wake has to wait for the converter's regulator, and
-  the first samples are the decimation filter settling.  How many is not
-  measured.
+* The amplifier and the converter are off while listening; what a
+  capture started after the wake costs is under "Starting a capture".
 
 A digital microphone
 ====================
