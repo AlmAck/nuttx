@@ -31,7 +31,10 @@
  *
  * That is exact as long as the stamp is resolved within one period of the
  * counter of being taken, 512 s at 32768 Hz.  SNC_TB_GUARD is half of
- * that, and anything that looks older is refused instead of resolved.
+ * that.  Nothing here refuses a stamp: a caller that wants to be sure
+ * compares snc_tb_age() with the guard and drops what looks older.  A
+ * stamp from a little after 'now' looks a whole period old, so a caller
+ * that can meet one has to resolve it from a later reading.
  *
  * The count is turned into time with the same function, and the same
  * rate, that produce the M33's own clock, so a stamp and a reading of
