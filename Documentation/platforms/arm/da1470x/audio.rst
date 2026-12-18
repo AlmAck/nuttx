@@ -25,10 +25,27 @@ What has been run and what has not
 This page separates the two on purpose.  "Run" means on the DA14706
 development kit with its analogue microphone.
 
+.. warning::
+
+   On the one kit all of this was run on, the microphone delivers no
+   sound.  Claps, speech, a finger tapping the microphone and a 1 kHz tone
+   from a loudspeaker 20 cm away leave the captured level where it is,
+   about 38 counts on average, and the detector's reports do not line up
+   with noise bursts played at known times.  The microphone has its 3 V
+   and its output measures 0 V.  The chip's side is in order: the
+   registers are the ones the vendor's code writes, shorting the
+   amplifier's inputs takes the level to 2 counts and 18 dB less gain
+   takes it to 5.
+
+   So everything below about timing, buffers and registers stands, and
+   nothing below says the drivers have heard a sound.  The detections
+   counted under "False detections" were of an input with no microphone
+   signal on it, and say nothing about a room.
+
 ================================================  ==========================
 Item                                              State
 ================================================  ==========================
-Capture, analogue microphone, 16 kHz 16 bit mono  Run
+Capture, analogue microphone, 16 kHz 16 bit mono  Run, but no sound heard
 Amplifier in differential mode, 30 dB             Run
 Buffers of 1024 bytes, three of them              Run: 200 buffers, none
                                                   late, longest gap 153 us
@@ -52,11 +69,20 @@ Listening with PD_SYS off ("VAD sleep")           Not possible yet
 The microphone
 ==============
 
-The kit carries an analogue microphone powered from P0.21.  Its output
+The kit carries an analogue microphone powered from P0.21 through 100
+ohm.  Its output passes a coaxial test connector with a switch in it (J9),
+which disconnects the microphone when something is plugged in, and then
 goes to two places at once: the detector's own pin, and the programmable
-amplifier in front of the sigma-delta converter on P1.05 and P1.06.  Both
-setup functions of the board drive P0.21, so the microphone is powered
-whichever driver is built.
+amplifier in front of the sigma-delta converter on P1.05 and P1.06.
+
+P0.21 does a second thing.  It is the select input of an analogue switch
+between the amplifier's two pads and the rest of the board: high, the pads
+are on the microphone; low, they are on the expansion header as plain
+P1.05 and P1.06.  A capture with P0.21 low is therefore quiet whatever the
+microphone does.  P0.21 is also one of the display's data lines.
+
+Both setup functions of the board drive P0.21, so the microphone is
+powered whichever driver is built.
 
 Capture
 =======
@@ -72,7 +98,8 @@ The amplifier and the converter are powered when the capture starts and
 powered down when it stops.
 
 ``mictest [buffers]`` captures and prints the peak and the average of each
-buffer, which is enough to tell a live microphone from a silent one.
+buffer, which is enough to tell a live microphone from a silent one: a
+live one does not stay at one level while somebody taps it.
 
 Memory
 ------
@@ -197,11 +224,13 @@ Minimum event                   Quiet room     Claps every 5 s, speech
 256 cycles, 8 ms                0              1: it misses claps
 ==============================  =============  =======================
 
-These are single short windows in a room that was not controlled, enough
-to say that the reset value is unusable and that 8 ms is too long, not to
-choose between 2 and 4.  A table over sensitivity and the two tracking
-rates, and a false detection rate over ten minutes, need a repeatable
-sound source and have not been made.  Everything is set through
+These were taken before it was known that the microphone of this kit is
+silent (see the warning at the top).  They show how often the detector
+fires on whatever noise an input without a microphone carries, and that
+the minimum length governs that; they are not a false detection rate of a
+room, and the column with claps and speech is not a measure of anything.
+A table over sensitivity and the two tracking rates, and a false detection
+rate over ten minutes, need a working microphone first.  Everything is set through
 ``VADIOC_SETCONFIG``; ``vadtest`` takes the values on its command line.
 
 Clock
