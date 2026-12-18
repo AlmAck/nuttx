@@ -37,6 +37,15 @@ development kit with its analogue microphone.
    amplifier's inputs takes the level to 2 counts and 18 dB less gain
    takes it to 5.
 
+   A second, new kit behaves the same.  Its microphone net comes out on
+   the motherboard as TP112, and a finger on that test point is a signal
+   both drivers see: the capture goes from 38 counts to two or three
+   thousand, and the detector, at 10 dB and a minimum event of 128
+   cycles, reported every touch and nothing between touches, while the
+   untouched kit beside it reported nothing in 40 s.  The path from the
+   microphone net to the samples and to the interrupt therefore works;
+   what is missing is a microphone driving the net.
+
    So everything below about timing, buffers and registers stands, and
    nothing below says the drivers have heard a sound.  The detections
    counted under "False detections" were of an input with no microphone
