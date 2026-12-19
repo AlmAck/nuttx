@@ -46,6 +46,27 @@ development kit with its analogue microphone.
    microphone net to the samples and to the interrupt therefore works;
    what is missing is a microphone driving the net.
 
+   The amplifier's mode is not the cause either.  With a 1 kHz tone
+   switched on and off each second, on both kits:
+
+   ==============================  ==========  =======  ===============
+   Amplifier                       Register    Level    Follows the tone
+   ==============================  ==========  =======  ===============
+   Differential (what is set)      ``0xe23``   38-41    No
+   Single ended, positive input    ``0xfa3``   4        No
+   Differential, second code       ``0xf23``   41       No
+   Single ended, negative input    ``0xea3``   82       No
+   Positive branch alone           ``0xfa1``   410      No
+   ==============================  ==========  =======  ===============
+
+   The level is the average in counts; the last three rows were measured
+   on the second kit only.  The floor in differential mode comes from the
+   negative input, which only reaches ground through a capacitor.  With the
+   positive input alone the floor is a tenth of that, and ten seconds of
+   it, read out and listened to, hold no 1 kHz: 0.2 counts with the tone
+   and 0.1 without, against a steady 1.7 counts near 750 Hz that is there
+   with and without the tone and is not sound.
+
    So everything below about timing, buffers and registers stands, and
    nothing below says the drivers have heard a sound.  The detections
    counted under "False detections" were of an input with no microphone
@@ -109,6 +130,11 @@ powered down when it stops.
 ``mictest [buffers]`` captures and prints the peak and the average of each
 buffer, which is enough to tell a live microphone from a silent one: a
 live one does not stay at one level while somebody taps it.
+
+``mictest 312 0 0 1 10`` also holds ten seconds of the samples in memory
+and prints where, for twenty seconds after the capture is over.  A
+debugger can save that memory to a file, sixteen bit little endian
+samples at 16 kHz, to be listened to on a computer.
 
 Memory
 ------
