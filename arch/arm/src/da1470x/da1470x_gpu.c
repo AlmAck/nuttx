@@ -97,6 +97,12 @@
                                  GPU_CORE_D2_CONTROL2_D2C_BDF | \
                                  GPU_CORE_D2_CONTROL2_D2C_BDI)
 
+/* Replace mode: source factor 1 (1 - 0), destination factor 0.  Skips
+ * destination framebuffer (MFBR) reads for fully opaque fills and blits.
+ */
+
+#define GPU_BLEND_REPLACE       GPU_CORE_D2_CONTROL2_D2C_BSI
+
 /* Burst length limit: 8 words on every master interface */
 
 #define GPU_CONTROL3_BURST8     (GPU_CORE_D2_CONTROL3_BURSTLENGTH_MFBR(3) | \
@@ -153,6 +159,16 @@ static const struct file_operations g_gpu_fops =
 static inline void gpu_putreg(uint32_t offset, uint32_t value)
 {
   putreg32(value, DA1470X_GPU_CORE_BASE + offset);
+}
+
+static inline void gpu_clk_enable(void)
+{
+  modifyreg32(DA1470X_CRG_GPU_CLK_GPU, 0, CRG_GPU_CLK_GPU_GPU_ENABLE);
+}
+
+static inline void gpu_clk_disable(void)
+{
+  modifyreg32(DA1470X_CRG_GPU_CLK_GPU, CRG_GPU_CLK_GPU_GPU_ENABLE, 0);
 }
 
 /****************************************************************************
@@ -486,7 +502,9 @@ static int gpu_ioctl(struct file *filep, int cmd, unsigned long arg)
         ret = nxmutex_lock(&g_gpu.lock);
         if (ret == OK)
           {
+            gpu_clk_enable();
             ret = gpu_wait_idle();
+            gpu_clk_disable();
             nxmutex_unlock(&g_gpu.lock);
           }
         break;
@@ -537,6 +555,7 @@ int da1470x_gpu_initialize(void)
   gpu_setup();
 
   priv->initialized = true;
+  gpu_clk_disable();
   return OK;
 }
 
@@ -546,7 +565,23 @@ int da1470x_gpu_initialize(void)
 
 uint32_t da1470x_gpu_revision(void)
 {
-  return getreg32(DA1470X_GPU_CORE_D2_HWREVISION);
+  uint32_t rev;
+
+  if (!g_gpu.initialized)
+    {
+      return getreg32(DA1470X_GPU_CORE_D2_HWREVISION);
+    }
+
+  if (nxmutex_lock(&g_gpu.lock) < 0)
+    {
+      return 0;
+    }
+
+  gpu_clk_enable();
+  rev = getreg32(DA1470X_GPU_CORE_D2_HWREVISION);
+  gpu_clk_disable();
+  nxmutex_unlock(&g_gpu.lock);
+  return rev;
 }
 
 /****************************************************************************
@@ -565,13 +600,17 @@ static void gpu_texture_setup(const struct da1470x_gpu_surface_s *src,
 {
   uint32_t control2;
 
+  uint32_t blend = (!gpu_has_alpha(src->format) && alpha == 0xff)
+                   ? GPU_BLEND_REPLACE
+                   : GPU_BLEND_SRC_OVER;
+
   control2 = gpu_writeformat(dst->format) |
              gpu_readformat(src->format) |
              GPU_CORE_D2_CONTROL2_D2C_TEXTUREENABLE |
              GPU_CORE_D2_CONTROL2_D2C_TEXTURECLAMPX |
              GPU_CORE_D2_CONTROL2_D2C_TEXTURECLAMPY |
              GPU_CORE_D2_CONTROL2_D2C_WRITEALPHA1 |
-             GPU_BLEND_SRC_OVER;
+             blend;
 
   if (filter)
     {
@@ -629,9 +668,15 @@ int da1470x_gpu_fill(const struct da1470x_gpu_fill_s *op)
       return ret;
     }
 
+  gpu_clk_enable();
+
+  uint32_t blend = ((op->color >> 24) == 0xff)
+                   ? GPU_BLEND_REPLACE
+                   : GPU_BLEND_SRC_OVER;
+
   control2 = gpu_writeformat(op->dst.format) |
              GPU_CORE_D2_CONTROL2_D2C_WRITEALPHA1 |
-             GPU_BLEND_SRC_OVER;
+             blend;
 
   gpu_putreg(DA1470X_GPU_CORE_D2_CONTROL_OFFSET, 0);
   gpu_putreg(DA1470X_GPU_CORE_D2_CONTROL2_OFFSET, control2);
@@ -640,6 +685,7 @@ int da1470x_gpu_fill(const struct da1470x_gpu_fill_s *op)
 
   ret = gpu_render(priv, &op->dst, op->x, op->y, op->w, op->h);
 
+  gpu_clk_disable();
   nxmutex_unlock(&priv->lock);
   return ret;
 }
@@ -678,6 +724,8 @@ int da1470x_gpu_blit(const struct da1470x_gpu_blit_s *op)
       return ret;
     }
 
+  gpu_clk_enable();
+
   texorigin = gpu_bus_addr(op->src.addr) +
               ((uintptr_t)op->sy * op->src.pitch + op->sx) *
               gpu_bpp(op->src.format);
@@ -699,6 +747,7 @@ int da1470x_gpu_blit(const struct da1470x_gpu_blit_s *op)
 
   gpu_putreg(DA1470X_GPU_CORE_D2_CONTROL_OFFSET, 0);
   ret = gpu_render(priv, &op->dst, op->dx, op->dy, op->w, op->h);
+  gpu_clk_disable();
   nxmutex_unlock(&priv->lock);
   return ret;
 }
@@ -747,6 +796,8 @@ int da1470x_gpu_texbox(const struct da1470x_gpu_texbox_s *op)
       return ret;
     }
 
+  gpu_clk_enable();
+
   gpu_texture_setup(&op->src, &op->dst, gpu_bus_addr(op->src.addr),
                     op->alpha, op->filter != 0);
 
@@ -785,6 +836,7 @@ int da1470x_gpu_texbox(const struct da1470x_gpu_texbox_s *op)
 
   gpu_putreg(DA1470X_GPU_CORE_D2_CONTROL_OFFSET, control);
   ret = gpu_render(priv, &op->dst, op->x, op->y, op->w, op->h);
+  gpu_clk_disable();
   nxmutex_unlock(&priv->lock);
   return ret;
 }
